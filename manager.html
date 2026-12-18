@@ -1,16 +1,37 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>لوحة المدير — Van Sales</title>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لوحة المدير — Van Sales حمص</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{--bg:#0b0f14;--card:#161d27;--line:#2a3544;--tx:#f2f5f9;--mut:#9aa7b8;--ac:#ffb300}
+:root{--bg:#0b0f14;--card:#161d27;--line:#2a3544;--tx:#f2f5f9;--mut:#9aa7b8;--ac:#ffb300;--ok:#2ecc71;--er:#ff5252}
+*{box-sizing:border-box}
 body{margin:0;padding:14px;background:var(--bg);color:var(--tx);font:16px/1.5 Cairo,"Noto Naskh Arabic",system-ui,sans-serif}
-button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-height:46px;font-weight:700;cursor:pointer}
-.pri{background:var(--ac);color:#111;border-color:var(--ac)}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid var(--line);padding:7px;text-align:center;white-space:nowrap}th{background:var(--card)}
-.mut{color:var(--mut)}.err{color:#ff5252}a{color:var(--ac)}
-</style></head><body>
-<h2>🧭 لوحة المدير</h2>
+button,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-height:44px;font-weight:700;cursor:pointer}
+.pri{background:var(--ac);color:#111;border-color:var(--ac)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}
+.kpi>div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.kpi b{font-size:20px;display:block;color:var(--ac)}
+#mmap{height:340px;border-radius:14px;border:1px solid var(--line);margin:10px 0;z-index:1}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin:8px 0}
+th,td{border:1px solid var(--line);padding:7px;text-align:center;white-space:nowrap}
+th{background:var(--card)}
+.mut{color:var(--mut);font-size:14px}.err{color:var(--er)}a{color:var(--ac);text-decoration:none}
+@media print{.no-print{display:none!important}body{background:#fff;color:#000}th,td,.kpi>div{border-color:#ccc;color:#000;background:#fff}}
+</style>
+</head>
+<body>
+<div class="row" style="justify-content:space-between">
+  <h2 style="margin:0">🧭 لوحة المدير — <bdi dir="ltr">Van Sales</bdi></h2>
+  <a href="index.html" class="no-print"><button>← تطبيق المندوب</button></a>
+</div>
 <div id="app"><p class="mut">جارٍ التحميل…</p></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 "use strict";
@@ -19,28 +40,104 @@ const sb=supabase.createClient(SB_URL,SB_KEY);
 const $=s=>document.querySelector(s),A=$("#app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const page=async f=>{let o=[],i=0;for(;;){const {data,error}=await f().range(i,i+999);if(error)throw error;o=o.concat(data);if(data.length<1000)return o;i+=1000}};
-let P="day";
+let P="day",repFilter="",mmap=null,lastRows=[];
+
 async function main(){
- const {data}=await sb.auth.getSession(),s=data.session;
- if(!s){A.innerHTML='<p>سجّل الدخول بحساب المدير:</p><button class="pri" id="g">الدخول عبر Google</button>';$("#g").onclick=()=>sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.href.split("#")[0]}});return}
- if(!(s.user.app_metadata||{}).role||s.user.app_metadata.role!=="admin"){A.innerHTML='<p class="err">هذا الحساب ('+esc(s.user.email)+') ليس مديرًا.</p><a href="index.html">العودة لتطبيق المندوب</a> • <button id="o">خروج</button>';$("#o").onclick=async()=>{await sb.auth.signOut();location.reload()};return}
- await show()}
+  const {data}=await sb.auth.getSession(),s=data.session;
+  if(!s){
+    A.innerHTML='<p>سجّل الدخول بحساب المدير:</p><button class="pri" id="g">الدخول عبر <bdi dir="ltr">Google</bdi></button>';
+    $("#g").onclick=()=>sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.href.split("#")[0]}});
+    return;
+  }
+  if(!(s.user.app_metadata||{}).role||s.user.app_metadata.role!=="admin"){
+    A.innerHTML='<p class="err">هذا الحساب (<bdi dir="ltr">'+esc(s.user.email)+'</bdi>) ليس مديرًا.</p><a href="index.html">العودة لتطبيق المندوب</a> • <button id="o">خروج</button>';
+    $("#o").onclick=async()=>{await sb.auth.signOut();location.reload()};
+    return;
+  }
+  await show();
+}
+
 async function show(){
- A.innerHTML='<p class="mut">جارٍ جلب البيانات…</p>';
- const d0=new Date();d0.setHours(0,0,0,0);if(P==="week")d0.setDate(d0.getDate()-6);if(P==="month")d0.setDate(d0.getDate()-29);
- try{
-  const reps=await page(()=>sb.from("reps").select("id,name").order("name"));
-  const cs=await page(()=>sb.from("customers").select("rep_id,neighborhood,id").is("deleted_at",null).order("id"));
-  const vs=await page(()=>sb.from("visits").select("id,rep_id,customer_id,purchased,order_total,visited_at").is("deleted_at",null).gte("visited_at",d0.toISOString()).order("id"));
-  const nm=Object.fromEntries(reps.map(r=>[r.id,r.name||r.id.slice(0,6)]));
-  const rows=reps.map(r=>{const v=vs.filter(x=>x.rep_id===r.id),p=v.filter(x=>x.purchased),last=v.map(x=>x.visited_at).sort().pop();return [nm[r.id],cs.filter(c=>c.rep_id===r.id).length,v.length,p.length,p.reduce((a,x)=>a+(+x.order_total||0),0),v.length?Math.round(p.length/v.length*100)+"%":"—",last?new Date(last).toLocaleString("ar-SY"):"—"]});
-  const cmap=Object.fromEntries(cs.map(c=>[c.id,c.neighborhood]));const nb={};
-  vs.forEach(v=>{const n=cmap[v.customer_id]||"—";const o=nb[n]||(nb[n]=[0,0,0]);o[0]++;if(v.purchased){o[1]++;o[2]+=+v.order_total||0}});
-  const tab=[["day","اليوم"],["week","7 أيام"],["month","30 يومًا"]].map(t=>`<button class="${t[0]===P?"pri":""}" data-p="${t[0]}">${t[1]}</button>`).join("");
-  A.innerHTML=`<div class="row">${tab}<button id="r">🔄 تحديث</button><button id="o">خروج</button></div>
-<h3>أداء المندوبين</h3><div class="tw"><table><tr><th>المندوب</th><th>عملاء</th><th>زيارات</th><th>شراء</th><th>مبيعات</th><th>تحويل</th><th>آخر زيارة</th></tr>${rows.map(r=>"<tr>"+r.map(x=>`<td>${esc(x)}</td>`).join("")+"</tr>").join("")||'<tr><td colspan="7" class="mut">لا مندوبين</td></tr>'}</table></div>
-<h3>حسب الحي (كل المندوبين)</h3><div class="tw"><table><tr><th>الحي</th><th>زيارات</th><th>شراء</th><th>مبيعات</th></tr>${Object.entries(nb).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v[0]}</td><td>${v[1]}</td><td>${v[2]}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">لا بيانات</td></tr>'}</table></div>`;
-  A.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{P=b.dataset.p;show()});$("#r").onclick=show;$("#o").onclick=async()=>{await sb.auth.signOut();location.reload()}
- }catch(e){A.innerHTML='<p class="err">خطأ: '+esc(e.message||e)+'</p>'}}
+  A.innerHTML='<p class="mut">جارٍ جلب البيانات من السحابة…</p>';
+  const d0=new Date();d0.setHours(0,0,0,0);
+  if(P==="week")d0.setDate(d0.getDate()-6);
+  if(P==="month")d0.setDate(d0.getDate()-29);
+  try{
+    const reps=await page(()=>sb.from("reps").select("id,name,phone,is_active").order("name"));
+    const cs=await page(()=>sb.from("customers").select("id,rep_id,shop_name,neighborhood,lat,lng").is("deleted_at",null).order("id"));
+    const vs=await page(()=>sb.from("visits").select("id,rep_id,customer_id,purchased,order_total,amount_paid,visited_at").is("deleted_at",null).gte("visited_at",d0.toISOString()).order("id"));
+    const trs=await page(()=>sb.from("tracks").select("id,rep_id,started_at,distance_m,points").is("deleted_at",null).gte("started_at",d0.toISOString()).order("started_at",{ascending:false}));
+
+    const nm=Object.fromEntries(reps.map(r=>[r.id,r.name||r.id.slice(0,6)]));
+    const fVs=repFilter?vs.filter(v=>v.rep_id===repFilter):vs;
+    const fCs=repFilter?cs.filter(c=>c.rep_id===repFilter):cs;
+    const fTrs=repFilter?trs.filter(t=>t.rep_id===repFilter):trs;
+
+    const pVs=fVs.filter(v=>v.purchased);
+    const totSales=pVs.reduce((s,v)=>s+(+v.order_total||0),0);
+    const totCash=pVs.reduce((s,v)=>s+(+v.amount_paid||0),0);
+    const totKm=(fTrs.reduce((s,t)=>s+(+t.distance_m||0),0)/1000).toFixed(2);
+
+    lastRows=reps.map(r=>{
+      const v=vs.filter(x=>x.rep_id===r.id),p=v.filter(x=>x.purchased),last=v.map(x=>x.visited_at).sort().pop();
+      const km=(trs.filter(t=>t.rep_id===r.id).reduce((s,t)=>s+(+t.distance_m||0),0)/1000).toFixed(1);
+      return [nm[r.id],r.is_active===false?"معطّل":"نشط",cs.filter(c=>c.rep_id===r.id).length,v.length,p.length,p.reduce((a,x)=>a+(+x.order_total||0),0),v.length?Math.round(p.length/v.length*100)+"%":"—",km+" كم",last?new Date(last).toLocaleString("ar-SY"):"—"];
+    });
+
+    const cmap=Object.fromEntries(cs.map(c=>[c.id,c.neighborhood]));
+    const nb={};
+    fVs.forEach(v=>{
+      const n=cmap[v.customer_id]||"—";
+      const o=nb[n]||(nb[n]=[0,0,0]);
+      o[0]++;if(v.purchased){o[1]++;o[2]+=+v.order_total||0}
+    });
+
+    const tab=[["day","اليوم"],["week","7 أيام"],["month","30 يومًا"]].map(t=>`<button class="${t[0]===P?"pri":""}" data-p="${t[0]}">${t[1]}</button>`).join("");
+    const repOpts=`<option value="">كل المندوبين (${reps.length})</option>`+reps.map(r=>`<option value="${r.id}"${r.id===repFilter?" selected":""}>${esc(nm[r.id])}</option>`).join("");
+
+    A.innerHTML=`<div class="row no-print">${tab}
+      <select id="repSel" dir="rtl">${repOpts}</select>
+      <button id="r">🔄 تحديث</button>
+      <button id="csvBtn">⬇ <bdi dir="ltr">CSV</bdi></button>
+      <button onclick="window.print()">🖨️ <bdi dir="ltr">PDF</bdi></button>
+      <button id="o">خروج</button>
+    </div>
+    <div class="kpi">
+      <div><span class="mut">العملاء</span><b>${fCs.length}</b></div>
+      <div><span class="mut">الزيارات</span><b>${fVs.length}</b></div>
+      <div><span class="mut">المبيعات</span><b>${totSales}</b></div>
+      <div><span class="mut">المحصّل / الآجل</span><b>${totCash} / ${totSales-totCash}</b></div>
+      <div><span class="mut">المسافة المقطوعة</span><b>${totKm} كم</b></div>
+    </div>
+    <h3>🗺️ خريطة العملاء والمسارات</h3>
+    <div id="mmap"></div>
+    <h3>أداء المندوبين</h3>
+    <div class="tw"><table><tr><th>المندوب</th><th>الحالة</th><th>عملاء</th><th>زيارات</th><th>شراء</th><th>مبيعات</th><th>تحويل</th><th>المسافة</th><th>آخر زيارة</th></tr>${lastRows.map(r=>"<tr>"+r.map(x=>`<td>${esc(x)}</td>`).join("")+"</tr>").join("")||'<tr><td colspan="9" class="mut">لا مندوبين</td></tr>'}</table></div>
+    <h3>حسب الحي</h3>
+    <div class="tw"><table><tr><th>الحي</th><th>زيارات</th><th>شراء</th><th>مبيعات</th></tr>${Object.entries(nb).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v[0]}</td><td>${v[1]}</td><td>${v[2]}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">لا بيانات</td></tr>'}</table></div>`;
+
+    if(typeof L!=="undefined"){
+      if(mmap)mmap.remove();
+      mmap=L.map("mmap").setView([34.7324,36.7137],13);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(mmap);
+      const pts=[];
+      fCs.forEach(c=>{if(c.lat!=null){pts.push([c.lat,c.lng]);L.circleMarker([c.lat,c.lng],{radius:6,color:"#fff",weight:1,fillColor:"#ffb300",fillOpacity:0.9}).bindPopup(esc(c.shop_name)+" ("+esc(nm[c.rep_id]||"")+")").addTo(mmap)}});
+      fTrs.forEach(t=>{if(t.points&&t.points.length>1)L.polyline(t.points,{color:"#38bdf8",weight:3,opacity:0.8}).bindPopup("مسار: "+esc(nm[t.rep_id]||"")+" • "+((t.distance_m||0)/1000).toFixed(2)+" كم").addTo(mmap)});
+      if(pts.length)mmap.fitBounds(L.latLngBounds(pts),{padding:[30,30],maxZoom:16});
+    }
+
+    A.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{P=b.dataset.p;show()});
+    $("#repSel").onchange=e=>{repFilter=e.target.value;show()};
+    $("#r").onclick=show;
+    $("#csvBtn").onclick=()=>{
+      const a=document.createElement("a");
+      a.href=URL.createObjectURL(new Blob(["\ufeff"+"المندوب,الحالة,عملاء,زيارات,شراء,مبيعات,تحويل,المسافة,آخر زيارة\n"+lastRows.map(r=>r.join(",")).join("\n")],{type:"text/csv"}));
+      a.download="manager-report.csv";a.click();
+    };
+    $("#o").onclick=async()=>{await sb.auth.signOut();location.reload()};
+  }catch(e){A.innerHTML='<p class="err">خطأ: '+esc(e.message||e)+'</p>'}
+}
 main();
-</script></body></html>
+</script>
+</body>
+</html>
