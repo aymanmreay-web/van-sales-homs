@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    font-family: 'Cairo', 'Noto Naskh Arabic', system-ui, sans-serif;
+  }
+}
+
+.leaflet-container {
+  background: #0b0f14;
+  font-family: inherit;
+}
+
+.marker-cluster-small, .marker-cluster-medium, .marker-cluster-large {
+  background-color: rgba(255, 179, 0, 0.35) !important;
+}
+.marker-cluster-small div, .marker-cluster-medium div, .marker-cluster-large div {
+  background-color: rgba(255, 179, 0, 0.92) !important;
+  color: #111 !important;
+  font-weight: 800;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}
