@@ -31,6 +31,10 @@ input,select,textarea{width:100%}
 .err{color:var(--er);font-size:14px}
 #toast{position:fixed;z-index:3000;top:70px;inset-inline:16px;background:#000d;border:1px solid var(--line);padding:10px;border-radius:12px;display:none;text-align:center}
 .x{float:left;min-width:46px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{display:flex;align-items:center;gap:4px;margin:0;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:6px 10px;font-size:15px}.chip input{width:auto;min-height:0}
+.bar{height:12px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;background:var(--ok)}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:15px}th,td{border:1px solid var(--line);padding:6px;text-align:center}th{background:var(--card)}
+.ov{position:fixed;inset:0;z-index:5000;background:#0b0f14;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;text-align:center}.ov.on{display:flex}
 </style></head><body>
 <div id="top"><select id="nbSel" aria-label="الحي"></select><span id="pill"></span></div>
 <div id="map"></div>
@@ -38,10 +42,14 @@ input,select,textarea{width:100%}
  <button class="fab pri" id="bTrack" data-act="track" aria-label="تتبع">▶</button>
  <button class="fab" data-act="add" aria-label="إضافة عميل">＋</button>
  <button class="fab" data-act="list" aria-label="العملاء">☰</button>
+ <button class="fab" data-act="plan" aria-label="الخطة">📅</button>
+ <button class="fab" data-act="reports" aria-label="التقارير">📊</button>
  <button class="fab" data-act="sync" aria-label="مزامنة">🔄</button>
 </div>
+<div id="login" class="ov"><h2>Van Sales حمص</h2><p class="mut">سجّل الدخول للمتابعة (يلزم اتصال بالإنترنت أول مرة)</p><button class="pri" data-act="glogin">الدخول عبر Google</button><p id="lerr" class="err"></p></div>
 <div id="sheet"></div><div id="toast"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 "use strict";
 const NB=["الخالدية","البياضة","وادي الذهب","النزهة","عكرمة","السبيل","كرم الزيتون","كرم اللوز","فيروزة","زيدل","الأرمن","العباسية - المهاجرين","ضاحية الوليد","الزهراء","جب الجندلي","حمص القديمة"];
@@ -54,8 +62,8 @@ function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";cl
 
 /* ---------- IndexedDB (offline-first) ---------- */
 let db;
-const openDB=()=>new Promise((res,rej)=>{const q=indexedDB.open("vansales",1);
- q.onupgradeneeded=()=>{["customers","visits","queue","tracks"].forEach(n=>q.result.createObjectStore(n,{keyPath:"id"}))};
+const openDB=()=>new Promise((res,rej)=>{const q=indexedDB.open("vansales",2);
+ q.onupgradeneeded=()=>{["customers","visits","queue","tracks","plans"].forEach(n=>{if(!q.result.objectStoreNames.contains(n))q.result.createObjectStore(n,{keyPath:"id"})})};
  q.onsuccess=()=>{db=q.result;res()};q.onerror=()=>rej(q.error)});
 const st=(s,m)=>db.transaction(s,m).objectStore(s);
 const rq=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -84,7 +92,7 @@ const debt=id=>V.filter(v=>v.customer_id===id&&v.purchased).reduce((s,v)=>s+(+v.
 const col=c=>{const v=lastV(c.id);return !v?"var(--gr)":v.purchased?"var(--ok)":"var(--wn)"};
 const hex=c=>{const v=lastV(c.id);return !v?"#7b8794":v.purchased?"#2ecc71":"#ff8a3d"};
 const shown=()=>C.filter(c=>!nb||c.neighborhood===nb);
-async function refresh(){C=(await getAll("customers")).filter(c=>!c.deleted_at);V=(await getAll("visits")).filter(v=>!v.deleted_at);Q=(await getAll("queue")).length;draw();pill()}
+async function refresh(){C=(await getAll("customers")).filter(c=>!c.deleted_at);V=(await getAll("visits")).filter(v=>!v.deleted_at);Q=(await getAll("queue")).length;const P=await getAll("plans"),td=nowISO().slice(0,10),tp=P.find(x=>x.plan_date===td&&!x.deleted_at);if(tp&&!pl.id)pl=tp;draw();pill()}
 const mk=L.layerGroup().addTo(map);
 function draw(){mk.clearLayers();shown().forEach(c=>{if(c.lat==null)return;
  L.circleMarker([c.lat,c.lng],{radius:c.is_vip?11:8,color:"#fff",weight:2,fillColor:hex(c),fillOpacity:.95}).on("click",()=>openCard(c.id)).addTo(mk)})}
@@ -118,7 +126,7 @@ const where=()=>new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(
 
 /* ---------- Sheets ---------- */
 const sh=$("#sheet");
-const open=h=>{sh.innerHTML='<button class="x" data-act="close">✕</button>'+h;sh.classList.add("on");sh.scrollTop=0};
+const open=(h,v)=>{sh.innerHTML='<button class="x" data-act="close">✕</button>'+h;sh.dataset.v=v||"";sh.classList.add("on");sh.scrollTop=0};
 const close=()=>sh.classList.remove("on");
 const nbOpts=sel=>NB.map(n=>`<option${n===sel?" selected":""}>${esc(n)}</option>`).join("");
 const phoneOK=p=>/^09\d{8}$/.test(p);
@@ -151,7 +159,7 @@ async function saveCust(){readForm();const e=$("#f_err");e.textContent="";
  await save("customers",draft);close();await refresh();toast("تم الحفظ")}
 
 /* ---------- Customer list / card ---------- */
-function cardHTML(c){const v=lastV(c.id),d=debt(c.id);return `<div class="cust"><h4><span class="dot" style="background:${col(c)}"></span>${c.is_vip?"⭐ ":""}${esc(c.shop_name)} <span class="mut">${esc(c.customer_number||"")}</span></h4>
+function cardHTML(c,n){const v=lastV(c.id),d=debt(c.id);return `<div class="cust"><h4>${n?n+". ":""}<span class="dot" style="background:${col(c)}"></span>${c.is_vip?"⭐ ":""}${esc(c.shop_name)} <span class="mut">${esc(c.customer_number||"")}</span></h4>
 <div class="mut">${esc(c.owner_name)} • ${esc(c.neighborhood)} • ${esc(c.grade||"")}</div>
 <div class="mut">${v?"آخر زيارة: "+new Date(v.visited_at).toLocaleDateString("ar-SY")+(v.purchased?" (اشترى "+(v.order_total||0)+")":" (لم يشترِ)"):"لم يُزَر بعد"}${d>0?` • <b style="color:var(--er)">دين: ${d}</b>`:""}</div>
 ${c.notes?`<div class="mut">📝 ${esc(c.notes)}</div>`:""}
@@ -159,7 +167,7 @@ ${c.notes?`<div class="mut">📝 ${esc(c.notes)}</div>`:""}
 <div class="row"><button class="ok" data-act="visit" data-id="${c.id}">✔ تسجيل زيارة</button><button data-act="loc" data-id="${c.id}">🗺</button><button data-act="edit" data-id="${c.id}">✏️</button><button data-act="del" data-id="${c.id}">🗑</button></div></div>`}
 function openCard(id){const c=C.find(x=>x.id===id);if(c)open(cardHTML(c))}
 function listHTML(q){q=(q||"").trim();const rows=shown().filter(c=>!q||[c.shop_name,c.owner_name,c.phone,c.customer_number].join(" ").includes(q));
- return rows.length?rows.map(cardHTML).join(""):'<p class="mut">لا يوجد عملاء في هذا الحي بعد. اضغط ＋ لإضافة أول عميل.</p>'}
+ return rows.length?rows.map(c=>cardHTML(c)).join(""):'<p class="mut">لا يوجد عملاء في هذا الحي بعد. اضغط ＋ لإضافة أول عميل.</p>'}
 function openList(){open(`<h3>العملاء (${shown().length})</h3><input id="q" placeholder="🔍 بحث بالاسم أو الهاتف أو الرقم"><div class="row"><button data-act="today">📤 ملخص اليوم</button><button data-act="export">💾 نسخ JSON</button></div><div id="lst">${listHTML()}</div>`);
  $("#q").oninput=e=>$("#lst").innerHTML=listHTML(e.target.value)}
 
@@ -175,7 +183,7 @@ async function saveVisit(){const o={customer_id:vs.cid,visited:true,purchased:vs
  if(me){const c=C.find(x=>x.id===vs.cid);if(c.lat!=null){o.visit_lat=me[0];o.visit_lng=me[1];o.distance_from_shop_m=Math.round(map.distance(me,[c.lat,c.lng]));if(o.distance_from_shop_m>100)toast("تنبيه: أنت بعيد "+o.distance_from_shop_m+" م عن المحل")}}
  if(vs.purchased){o.order_total=+$("#v_tot").value||0;o.amount_paid=+$("#v_paid").value||0;o.payment_method=o.amount_paid>=o.order_total?"cash":o.amount_paid>0?"partial":"deferred"}
  else{o.no_purchase_reason_id=+$("#v_rs").value;o.no_purchase_note=$("#v_nt").value.trim();o.follow_up_needed=$("#v_fu").checked;o.follow_up_date=$("#v_fd").value||null}
- const s=await save("visits",o);close();await refresh();
+ const s=await save("visits",o);close();await refresh();if(vs.back==="plan")openPlan();
  toast("تم التسجيل — اضغط لإلغاء خلال 10 دقائق من «ملخص اليوم»");return s}
 
 /* ---------- Summary, export, sync ---------- */
@@ -189,29 +197,124 @@ function showToday(){const {t,vs2}=today();open(`<h3>ملخص اليوم</h3><pr
 ${vs2.length?"<h4>زيارات اليوم</h4>"+vs2.map(v=>{const c=C.find(x=>x.id===v.customer_id);return `<div class="cust">${esc(c?c.shop_name:"؟")} — ${v.purchased?"اشترى "+(v.order_total||0):"لم يشترِ"}<div class="row"><button class="er" data-act="undo" data-id="${v.id}">↩ تراجع</button></div></div>`}).join(""):""}`)}
 async function exportJSON(){const data={version:2,exported_at:nowISO(),customers:await getAll("customers"),visits:await getAll("visits"),tracks:await getAll("tracks")};
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));a.download="vansales-backup-"+nowISO().slice(0,10)+".json";a.click()}
-function syncInfo(){open(`<h3>المزامنة</h3><p>سجلات بانتظار الرفع: <b>${Q}</b></p><p class="mut">الرفع إلى Supabase (تسجيل الدخول + RLS) لم يُفعَّل بعد في هذه النسخة؛ كل بياناتك محفوظة محليًا. استخدم «نسخ JSON» من قائمة العملاء كنسخة احتياطية.</p>`)}
+
+/* ---------- Boundaries + neighborhood selection ---------- */
+const bl=L.layerGroup().addTo(map);
+const nbCol=n=>"hsl("+(NB.indexOf(n)*47%360)+",85%,60%)";
+async function getBoundary(n){
+ const k="bd_"+n;try{const s=localStorage.getItem(k);if(s)return JSON.parse(s)}catch(e){}
+ const bb="(34.62,36.55,34.85,36.90)";
+ const q='[out:json][timeout:40];(relation["name:ar"="'+n+'"]["place"]'+bb+';way["name:ar"="'+n+'"]["place"]'+bb+';relation["name:ar"="'+n+'"]["boundary"]'+bb+';);out geom;';
+ const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)});const j=await r.json();
+ const rings=[];
+ j.elements.forEach(e=>{if(e.type==="way"&&e.geometry)rings.push(e.geometry.map(p=>[p.lat,p.lon]));
+  if(e.type==="relation")(e.members||[]).forEach(m=>{if(m.geometry&&m.role!=="inner")rings.push(m.geometry.map(p=>[p.lat,p.lon]))})});
+ if(rings.length)try{localStorage.setItem(k,JSON.stringify(rings))}catch(e){}
+ return rings}
+function fitCust(){const cs=shown().filter(c=>c.lat!=null);if(cs.length)map.fitBounds(L.latLngBounds(cs.map(c=>[c.lat,c.lng])),{padding:[50,50],maxZoom:17})}
+async function selectNB(n){nb=n;bl.clearLayers();draw();
+ if(!n){map.setView([34.7324,36.7137],14);return}
+ try{toast("جارٍ جلب حدود الحي…");const rg=await getBoundary(n);
+  if(rg.length){const c=nbCol(n);rg.forEach(r=>L.polyline(r,{color:c,weight:4,fill:true,fillColor:c,fillOpacity:.12}).addTo(bl));map.fitBounds(bl.getLayers().length?L.featureGroup(bl.getLayers()).getBounds():map.getBounds(),{padding:[20,20]})}
+  else{toast("حدود «"+n+"» غير متوفرة في OSM — تم التقريب على عملائه");fitCust()}
+ }catch(e){toast("تعذر جلب الحدود (تحقق من الإنترنت)");fitCust()}
+ openList()}
+
+/* ---------- Daily plan (multi-neighborhood) ---------- */
+let pl={nbs:[]};
+const cyc0=()=>localStorage.cycle0||"1970";
+const isToday=d=>new Date(d).toDateString()===new Date().toDateString();
+const doneToday=c=>V.some(v=>v.customer_id===c.id&&isToday(v.visited_at));
+const targets=()=>C.filter(c=>pl.nbs.includes(c.neighborhood)&&(doneToday(c)||!lastV(c.id)||lastV(c.id).visited_at<cyc0()));
+function order(a){const p=a.filter(c=>c.lat!=null),r=[];let cur=me||(p[0]&&[p[0].lat,p[0].lng]);
+ while(p.length){let bi=0,bd=1e18;p.forEach((c,i)=>{const d=map.distance(cur,[c.lat,c.lng]);if(d<bd){bd=d;bi=i}});const c=p.splice(bi,1)[0];r.push(c);cur=[c.lat,c.lng]}
+ return r.concat(a.filter(c=>c.lat==null))}
+function openPlan(){
+ const t=order(targets()),dn=t.filter(doneToday).length,pc=t.length?Math.round(dn/t.length*100):0;
+ const prog=NB.filter(n=>C.some(c=>c.neighborhood===n)).map(n=>{const cs=C.filter(c=>c.neighborhood===n),s=cs.filter(c=>lastV(c.id)&&lastV(c.id).visited_at>=cyc0()).length;return `<div class="mut">${esc(n)}: ${s}/${cs.length}</div><div class="bar"><i style="width:${Math.round(s/cs.length*100)}%"></i></div>`}).join("");
+ open(`<h3>📅 خطة اليوم</h3><div class="mut">اختر حيًا أو أكثر:</div><div class="chips">${NB.map(n=>`<label class="chip"><input type="checkbox" data-nb="${esc(n)}"${pl.nbs.includes(n)?" checked":""}>${esc(n)}</label>`).join("")}</div>
+<div>تقدم اليوم: <b>${dn}/${t.length}</b> (${pc}%)</div><div class="bar"><i style="width:${pc}%"></i></div>
+<div class="row"><button data-act="newcycle">🔁 دورة جديدة</button><button class="pri" data-act="saveplan">💾 حفظ الخطة</button></div>
+<h4>العملاء المستهدفون (بترتيب الأقرب)</h4>${t.map((c,i)=>cardHTML(c,i+1)).join("")||'<p class="mut">اختر حيًا ليظهر عملاؤه غير المُزارين في هذه الدورة.</p>'}
+<h4>التقدم التراكمي للأحياء (هذه الدورة)</h4>${prog||'<p class="mut">لا عملاء بعد</p>'}`,"plan")}
+sh.addEventListener("change",e=>{const n=e.target.dataset&&e.target.dataset.nb;if(n===undefined)return;
+ pl.nbs=e.target.checked?[...new Set([...pl.nbs,n])]:pl.nbs.filter(x=>x!==n);openPlan()});
+
+/* ---------- Reports (tables) ---------- */
+let RP=[];
+function openReports(p){p=p||"day";const d0=new Date();d0.setHours(0,0,0,0);if(p==="week")d0.setDate(d0.getDate()-6);if(p==="month")d0.setDate(d0.getDate()-29);
+ const vs2=V.filter(v=>new Date(v.visited_at)>=d0);
+ RP=NB.map(n=>{const cs=C.filter(c=>c.neighborhood===n),ids=new Set(cs.map(c=>c.id)),vv=vs2.filter(v=>ids.has(v.customer_id)),pp=vv.filter(v=>v.purchased);return [n,cs.length,vv.length,pp.length,pp.reduce((s,v)=>s+(+v.order_total||0),0),cs.length?Math.round(cs.filter(c=>lastV(c.id)).length/cs.length*100):0]}).filter(r=>r[1]||r[2]);
+ const rs={};vs2.filter(v=>!v.purchased).forEach(v=>{const r=REASONS.find(x=>x[0]===v.no_purchase_reason_id);const k=r?r[1]:"—";rs[k]=(rs[k]||0)+1});
+ const tab=[["day","اليوم"],["week","7 أيام"],["month","30 يومًا"]].map(t=>`<button class="${t[0]===p?"pri":""}" data-act="rp" data-p="${t[0]}">${t[1]}</button>`).join("");
+ const tot=RP.reduce((a,r)=>[a[0]+r[2],a[1]+r[3],a[2]+r[4]],[0,0,0]);
+ open(`<h3>📊 التقارير</h3><div class="row">${tab}</div><div>الزيارات: <b>${tot[0]}</b> • اشتروا: <b>${tot[1]}</b> • المبيعات: <b>${tot[2]}</b></div>
+<h4>حسب الحي</h4><div class="tw"><table><tr><th>الحي</th><th>عملاء</th><th>زيارات</th><th>شراء</th><th>مبيعات</th><th>تغطية%</th></tr>${RP.map(r=>"<tr>"+r.map(x=>`<td>${esc(x)}</td>`).join("")+"</tr>").join("")||'<tr><td colspan="6" class="mut">لا بيانات</td></tr>'}</table></div>
+<h4>أسباب عدم الشراء</h4><div class="tw"><table>${Object.entries(rs).map(([k,n])=>`<tr><td>${esc(k)}</td><td>${n}</td></tr>`).join("")||'<tr><td class="mut">لا شيء</td></tr>'}</table></div>
+<div class="row"><button data-act="csv">⬇ تصدير Excel/CSV</button></div>`)}
+function csv(){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+"الحي,عملاء,زيارات,شراء,مبيعات,تغطية%\n"+RP.map(r=>r.join(",")).join("\n")],{type:"text/csv"}));a.download="report.csv";a.click()}
+
+/* ---------- Supabase: Google login + sync ---------- */
+const SB_URL="https://dqpjxmjfyyhbuzuanqpz.supabase.co",SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRxcGp4bWpmeXloYnV6dWFucXB6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1NTcyNzQsImV4cCI6MjExMzEzMzI3NH0.kTwWUlAdrrzo84CksxixeJYxDampw4faxfiMgwvq5yo";
+const sb=window.supabase?supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
+let U=null,syncing=false;
+function setUser(s){U=s?s.user:null;$("#login").classList.toggle("on",!U)}
+async function initAuth(){if(!sb)return;
+ const {data}=await sb.auth.getSession();setUser(data.session);
+ sb.auth.onAuthStateChange((ev,s)=>{const was=U;setUser(s);if(s&&!was)setTimeout(syncNow,0)});
+ if(U)setTimeout(syncNow,300)}
+addEventListener("online",()=>{if(U)syncNow()});
+const MAP={customers:"customers",visits:"visits",tracks:"tracks",plans:"daily_plans"};
+const COMMON="id,created_at,updated_at,deleted_at,version,device_id";
+const COLS={customers:"customer_number,shop_name,owner_name,phone,neighborhood,street_name,lat,lng,acc,category,grade,is_vip,notes,status",
+ visits:"customer_id,visited,purchased,visited_at,follow_up_needed,follow_up_date,visit_lat,visit_lng,distance_from_shop_m,order_total,amount_paid,payment_method,no_purchase_reason_id,no_purchase_note",
+ tracks:"started_at,ended_at,distance_m,points",plans:"plan_date,nbs,target_customer_ids,status"};
+const ORDER=["customers","plans","tracks","visits"];
+async function syncNow(){
+ if(!sb||!U)return toast("سجّل الدخول أولًا");if(!navigator.onLine)return toast("لا يوجد اتصال بالإنترنت");if(syncing)return;syncing=true;
+ try{
+  const qs=await getAll("queue");let pushed=0,pulled=0;
+  for(const t of ORDER){
+   const ids=[...new Set(qs.filter(q=>q.table===t).map(q=>q.record_id))],rows=[];
+   for(const id of ids){const r=await rq(st(t).get(id));if(r){const o={rep_id:U.id};(COMMON+","+COLS[t]).split(",").forEach(k=>{if(r[k]!==undefined)o[k]=r[k]});rows.push(o)}}
+   for(let i=0;i<rows.length;i+=200){const {error}=await sb.from(MAP[t]).upsert(rows.slice(i,i+200),{onConflict:"id"});if(error)throw new Error(t+": "+error.message)}
+   pushed+=rows.length}
+  for(const q of qs)await rq(st("queue","readwrite").delete(q.id));
+  for(const t of ORDER){const k="pull_"+t;let last=localStorage[k]||"1970-01-01T00:00:00Z";
+   for(;;){const {data,error}=await sb.from(MAP[t]).select("*").gt("updated_at",last).order("updated_at").limit(500);if(error)throw new Error(error.message);
+    for(const r of data){const l=await rq(st(t).get(r.id));if(!l||Date.parse(r.updated_at)>Date.parse(l.updated_at)){await rq(st(t,"readwrite").put(r));pulled++}}
+    if(data.length)localStorage[k]=last=data[data.length-1].updated_at;
+    if(data.length<500)break}}
+  localStorage.lastSync=nowISO();await refresh();toast("✔ رُفع "+pushed+" • نُزِّل "+pulled)
+ }catch(e){toast("فشلت المزامنة: "+(e.message||e))}finally{syncing=false}}
+function syncInfo(){const adm=U&&U.app_metadata&&U.app_metadata.role==="admin";
+ open(`<h3>المزامنة</h3><p>الحساب: <b>${esc(U?U.email:"غير مسجّل")}</b></p><p>بانتظار الرفع: <b>${Q}</b><br><span class="mut">آخر مزامنة: ${localStorage.lastSync?new Date(localStorage.lastSync).toLocaleString("ar-SY"):"—"}</span></p>
+<div class="row"><button class="pri" data-act="syncnow">🔄 مزامنة الآن</button></div>${adm?'<div class="row"><a href="manager.html"><button>🧭 لوحة المدير</button></a></div>':""}<div class="row"><button class="er" data-act="logout">تسجيل الخروج</button></div>`)}
 
 /* ---------- Events ---------- */
 document.addEventListener("click",async e=>{const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act,id=b.dataset.id,c=id&&C.find(x=>x.id===id);
  try{switch(a){
   case"close":close();break;
   case"track":trk.on?await stopTrack():await startTrack();break;
-  case"add":newCust();break;case"list":openList();break;case"sync":syncInfo();break;
-  case"today":showToday();break;case"export":exportJSON();break;
+  case"add":newCust();break;case"list":openList();break;case"sync":syncInfo();break;case"syncnow":await syncNow();break;case"logout":await sb.auth.signOut();close();break;
+  case"glogin":{const {error}=await sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.origin+location.pathname}});if(error)$("#lerr").textContent=error.message;break}
+  case"today":showToday();break;case"plan":openPlan();break;case"reports":openReports();break;case"rp":openReports(b.dataset.p);break;case"csv":csv();break;
+  case"newcycle":if(confirm("بدء دورة زيارة جديدة؟ سيُعاد اعتبار كل العملاء غير مُزارين."))localStorage.cycle0=nowISO(),openPlan();break;
+  case"saveplan":pl.plan_date=nowISO().slice(0,10);pl.target_customer_ids=targets().map(c=>c.id);await save("plans",pl);toast("تم حفظ خطة اليوم");break;case"export":exportJSON();break;
   case"locMe":{readForm();toast("جارٍ تحديد الموقع…");const w=await where();draft.lat=w.ll[0];draft.lng=w.ll[1];draft.acc=w.acc;open(formHTML());if(w.acc>30)toast("دقة الموقع ضعيفة (±"+Math.round(w.acc)+"م)");break}
   case"locMap":{readForm();close();toast("اضغط على موقع المحل في الخريطة");map.once("click",ev=>{draft.lat=ev.latlng.lat;draft.lng=ev.latlng.lng;draft.acc=null;open(formHTML())});break}
   case"saveCust":await saveCust();break;
   case"edit":draft={...c};open(formHTML());break;
   case"del":if(confirm("حذف «"+c.shop_name+"»؟"))await softDelete("customers",c),close(),await refresh();break;
   case"loc":close();if(c.lat!=null){map.setView([c.lat,c.lng],18)}break;
-  case"visit":vs={cid:id,step:1};visitStep();break;
+  case"visit":vs={cid:id,step:1,back:sh.dataset.v};visitStep();break;
   case"v1":vs.step=2;visitStep();break;
   case"v2":vs.purchased=b.dataset.v==="1";vs.step=3;visitStep();break;
   case"vsave":await saveVisit();break;
   case"undo":{const v=V.find(x=>x.id===id);if(v){await softDelete("visits",v);await refresh();showToday()}break}
  }}catch(err){toast("خطأ: "+(err.message||err))}});
 $("#nbSel").innerHTML='<option value="">كل حمص</option>'+NB.map(n=>`<option>${esc(n)}</option>`).join("");
-$("#nbSel").onchange=e=>{nb=e.target.value;draw()};
-openDB().then(refresh).catch(e=>toast("تعذر فتح قاعدة البيانات: "+e));
+$("#nbSel").onchange=e=>selectNB(e.target.value);
+openDB().then(refresh).then(initAuth).catch(e=>toast("تعذر فتح قاعدة البيانات: "+e));
 if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
 </script></body></html>

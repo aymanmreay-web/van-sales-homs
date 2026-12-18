@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لوحة المدير — Van Sales</title>
+<style>
+:root{--bg:#0b0f14;--card:#161d27;--line:#2a3544;--tx:#f2f5f9;--mut:#9aa7b8;--ac:#ffb300}
+body{margin:0;padding:14px;background:var(--bg);color:var(--tx);font:16px/1.5 Cairo,"Noto Naskh Arabic",system-ui,sans-serif}
+button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-height:46px;font-weight:700;cursor:pointer}
+.pri{background:var(--ac);color:#111;border-color:var(--ac)}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid var(--line);padding:7px;text-align:center;white-space:nowrap}th{background:var(--card)}
+.mut{color:var(--mut)}.err{color:#ff5252}a{color:var(--ac)}
+</style></head><body>
+<h2>🧭 لوحة المدير</h2>
+<div id="app"><p class="mut">جارٍ التحميل…</p></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+"use strict";
+const SB_URL="https://dqpjxmjfyyhbuzuanqpz.supabase.co",SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRxcGp4bWpmeXloYnV6dWFucXB6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1NTcyNzQsImV4cCI6MjExMzEzMzI3NH0.kTwWUlAdrrzo84CksxixeJYxDampw4faxfiMgwvq5yo";
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const $=s=>document.querySelector(s),A=$("#app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const page=async f=>{let o=[],i=0;for(;;){const {data,error}=await f().range(i,i+999);if(error)throw error;o=o.concat(data);if(data.length<1000)return o;i+=1000}};
+let P="day";
+async function main(){
+ const {data}=await sb.auth.getSession(),s=data.session;
+ if(!s){A.innerHTML='<p>سجّل الدخول بحساب المدير:</p><button class="pri" id="g">الدخول عبر Google</button>';$("#g").onclick=()=>sb.auth.signInWithOAuth({provider:"google",options:{redirectTo:location.href.split("#")[0]}});return}
+ if(!(s.user.app_metadata||{}).role||s.user.app_metadata.role!=="admin"){A.innerHTML='<p class="err">هذا الحساب ('+esc(s.user.email)+') ليس مديرًا.</p><a href="index.html">العودة لتطبيق المندوب</a> • <button id="o">خروج</button>';$("#o").onclick=async()=>{await sb.auth.signOut();location.reload()};return}
+ await show()}
+async function show(){
+ A.innerHTML='<p class="mut">جارٍ جلب البيانات…</p>';
+ const d0=new Date();d0.setHours(0,0,0,0);if(P==="week")d0.setDate(d0.getDate()-6);if(P==="month")d0.setDate(d0.getDate()-29);
+ try{
+  const reps=await page(()=>sb.from("reps").select("id,name").order("name"));
+  const cs=await page(()=>sb.from("customers").select("rep_id,neighborhood,id").is("deleted_at",null).order("id"));
+  const vs=await page(()=>sb.from("visits").select("id,rep_id,customer_id,purchased,order_total,visited_at").is("deleted_at",null).gte("visited_at",d0.toISOString()).order("id"));
+  const nm=Object.fromEntries(reps.map(r=>[r.id,r.name||r.id.slice(0,6)]));
+  const rows=reps.map(r=>{const v=vs.filter(x=>x.rep_id===r.id),p=v.filter(x=>x.purchased),last=v.map(x=>x.visited_at).sort().pop();return [nm[r.id],cs.filter(c=>c.rep_id===r.id).length,v.length,p.length,p.reduce((a,x)=>a+(+x.order_total||0),0),v.length?Math.round(p.length/v.length*100)+"%":"—",last?new Date(last).toLocaleString("ar-SY"):"—"]});
+  const cmap=Object.fromEntries(cs.map(c=>[c.id,c.neighborhood]));const nb={};
+  vs.forEach(v=>{const n=cmap[v.customer_id]||"—";const o=nb[n]||(nb[n]=[0,0,0]);o[0]++;if(v.purchased){o[1]++;o[2]+=+v.order_total||0}});
+  const tab=[["day","اليوم"],["week","7 أيام"],["month","30 يومًا"]].map(t=>`<button class="${t[0]===P?"pri":""}" data-p="${t[0]}">${t[1]}</button>`).join("");
+  A.innerHTML=`<div class="row">${tab}<button id="r">🔄 تحديث</button><button id="o">خروج</button></div>
+<h3>أداء المندوبين</h3><div class="tw"><table><tr><th>المندوب</th><th>عملاء</th><th>زيارات</th><th>شراء</th><th>مبيعات</th><th>تحويل</th><th>آخر زيارة</th></tr>${rows.map(r=>"<tr>"+r.map(x=>`<td>${esc(x)}</td>`).join("")+"</tr>").join("")||'<tr><td colspan="7" class="mut">لا مندوبين</td></tr>'}</table></div>
+<h3>حسب الحي (كل المندوبين)</h3><div class="tw"><table><tr><th>الحي</th><th>زيارات</th><th>شراء</th><th>مبيعات</th></tr>${Object.entries(nb).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v[0]}</td><td>${v[1]}</td><td>${v[2]}</td></tr>`).join("")||'<tr><td colspan="4" class="mut">لا بيانات</td></tr>'}</table></div>`;
+  A.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{P=b.dataset.p;show()});$("#r").onclick=show;$("#o").onclick=async()=>{await sb.auth.signOut();location.reload()}
+ }catch(e){A.innerHTML='<p class="err">خطأ: '+esc(e.message||e)+'</p>'}}
+main();
+</script></body></html>
