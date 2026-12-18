@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { NEIGHBORHOODS, OLD_HOMS_SUB_AREAS, SHOP_TYPES } from '../constants';
+import {
+  EAST_NEIGHBORHOODS,
+  NEIGHBORHOODS,
+  OLD_HOMS_SUB_AREAS,
+  SHOP_TYPES,
+  WEST_NEIGHBORHOODS,
+} from '../constants';
 import { haversineMeters } from '../lib/geo';
 import { gErr, phoneOK } from '../lib/helpers';
 import type { Customer, Grade, ShopType } from '../types';
@@ -168,9 +174,16 @@ export function CustomerFormModal({
             value={form.neighborhood || NEIGHBORHOODS[0]}
             onChange={(e) => setForm({ ...form, neighborhood: e.target.value })}
           >
-            {NEIGHBORHOODS.map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
+            <optgroup label="أحياء حمص الشرقية">
+              {EAST_NEIGHBORHOODS.map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </optgroup>
+            <optgroup label="أحياء حمص الغربية">
+              {WEST_NEIGHBORHOODS.map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </optgroup>
           </select>
         </div>
         <div>

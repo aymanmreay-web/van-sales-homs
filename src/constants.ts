@@ -2,7 +2,9 @@ import type { AppSettings, ShopType } from './types';
 
 export const APP_VERSION = '3.0.0';
 
-export const NEIGHBORHOODS = [
+export type HomsSector = 'الشرقية' | 'الغربية';
+
+export const EAST_NEIGHBORHOODS = [
   'الخالدية',
   'البياضة',
   'وادي الذهب',
@@ -20,6 +22,28 @@ export const NEIGHBORHOODS = [
   'جب الجندلي',
   'حمص القديمة',
 ] as const;
+
+export const WEST_NEIGHBORHOODS = [
+  'الوعر',
+  'الغوطة',
+  'الدبلان',
+  'الحمرا',
+  'الملعب',
+  'المحطة',
+  'الإنشاءات',
+  'كرم الشامي',
+  'القصور',
+  'القرابيص',
+  'جورة الشياح',
+  'بابا عمرو',
+  'السلطانية',
+  'جوبر',
+] as const;
+
+export const NEIGHBORHOODS = [...EAST_NEIGHBORHOODS, ...WEST_NEIGHBORHOODS] as const;
+
+export const getNeighborhoodSector = (nb?: string): HomsSector =>
+  (WEST_NEIGHBORHOODS as readonly string[]).includes(nb || '') ? 'الغربية' : 'الشرقية';
 
 export const OLD_HOMS_SUB_AREAS = [
   'باب هود',

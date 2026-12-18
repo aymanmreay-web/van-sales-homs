@@ -1,4 +1,4 @@
-import { NEIGHBORHOODS } from '../constants';
+import { EAST_NEIGHBORHOODS, NEIGHBORHOODS, WEST_NEIGHBORHOODS } from '../constants';
 import { optimizeRoute2Opt } from '../lib/geo';
 import { getLastVisit, isToday } from '../lib/helpers';
 import type { Customer, Receivable, Visit } from '../types';
@@ -75,9 +75,28 @@ export function PlanSheet({
       </div>
 
       <div>
-        <div className="text-sm text-[#9aa7b8] mb-1.5">اختر حيًا أو أكثر:</div>
+        <div className="text-sm text-[#9aa7b8] mb-1.5">أحياء حمص الشرقية:</div>
+        <div className="flex flex-wrap gap-1.5 mb-2.5">
+          {EAST_NEIGHBORHOODS.map((n) => (
+            <label
+              key={n}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm border cursor-pointer ${
+                selectedNbs.includes(n) ? 'bg-ac/20 border-ac text-ac font-bold' : 'bg-card border-line'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={selectedNbs.includes(n)}
+                onChange={() => onToggleNb(n)}
+                className="hidden"
+              />
+              <span>{n}</span>
+            </label>
+          ))}
+        </div>
+        <div className="text-sm text-[#9aa7b8] mb-1.5">أحياء حمص الغربية:</div>
         <div className="flex flex-wrap gap-1.5">
-          {NEIGHBORHOODS.map((n) => (
+          {WEST_NEIGHBORHOODS.map((n) => (
             <label
               key={n}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm border cursor-pointer ${

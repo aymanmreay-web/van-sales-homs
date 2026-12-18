@@ -5,7 +5,7 @@ import 'leaflet.markercluster/dist/MarkerCluster.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import 'leaflet.markercluster';
 import 'leaflet.heat';
-import { NEIGHBORHOODS, TILE_LAYERS } from '../constants';
+import { getNeighborhoodSector, NEIGHBORHOODS, TILE_LAYERS, type HomsSector } from '../constants';
 import type { AppSettings, Customer, Street, Track, Visit } from '../types';
 import { getLastVisit } from '../lib/helpers';
 
@@ -24,6 +24,7 @@ interface MapViewProps {
   streets: Street[];
   tracks: Track[];
   selectedNb: string;
+  selectedSector: '' | HomsSector;
   baseLayer: AppSettings['base_layer'];
   layerVis: LayerVisibility;
   me: [number, number] | null;
@@ -48,6 +49,7 @@ export function MapView({
   streets,
   tracks,
   selectedNb,
+  selectedSector,
   baseLayer,
   layerVis,
   me,
@@ -165,7 +167,11 @@ export function MapView({
       if (m.hasLayer(cl)) m.removeLayer(cl);
       if (!m.hasLayer(pl)) m.addLayer(pl);
     }
-    const filtered = customers.filter((c) => !selectedNb || c.neighborhood === selectedNb);
+    const filtered = customers.filter(
+      (c) =>
+        (!selectedSector || getNeighborhoodSector(c.neighborhood) === selectedSector) &&
+        (!selectedNb || c.neighborhood === selectedNb)
+    );
     for (const c of filtered) {
       if (c.lat == null || c.lng == null) continue;
       const v = getLastVisit(visits, c.id);
@@ -180,7 +186,7 @@ export function MapView({
       marker.on('click', () => callbacksRef.current.onSelectCustomer(c.id));
       target.addLayer(marker);
     }
-  }, [customers, visits, selectedNb, layerVis.customers, layerVis.cluster]);
+  }, [customers, visits, selectedNb, selectedSector, layerVis.customers, layerVis.cluster]);
 
   // Streets Layer
   useEffect(() => {
@@ -188,7 +194,11 @@ export function MapView({
     if (!sl) return;
     sl.clearLayers();
     if (!layerVis.streets) return;
-    const filtered = streets.filter((s) => !selectedNb || s.neighborhood === selectedNb);
+    const filtered = streets.filter(
+      (s) =>
+        (!selectedSector || getNeighborhoodSector(s.neighborhood) === selectedSector) &&
+        (!selectedNb || s.neighborhood === selectedNb)
+    );
     for (const s of filtered) {
       if (!s.geometry?.length) continue;
       const color =
@@ -201,7 +211,7 @@ export function MapView({
       line.on('click', () => callbacksRef.current.onSelectStreet(s.id));
       line.addTo(sl);
     }
-  }, [streets, selectedNb, layerVis.streets]);
+  }, [streets, selectedNb, selectedSector, layerVis.streets]);
 
   // Boundary Layer
   useEffect(() => {
@@ -251,7 +261,12 @@ export function MapView({
       heatRef.current = null;
     }
     if (!layerVis.heat || typeof (L as any).heatLayer !== 'function') return;
-    const filtered = customers.filter((c) => (!selectedNb || c.neighborhood === selectedNb) && c.lat != null);
+    const filtered = customers.filter(
+      (c) =>
+        (!selectedSector || getNeighborhoodSector(c.neighborhood) === selectedSector) &&
+        (!selectedNb || c.neighborhood === selectedNb) &&
+        c.lat != null
+    );
     const pts = filtered.map((c) => {
       const tot = visits
         .filter((v) => v.customer_id === c.id && v.purchased)
@@ -261,7 +276,7 @@ export function MapView({
     if (pts.length) {
       heatRef.current = (L as any).heatLayer(pts, { radius: 28, blur: 18, maxZoom: 17 }).addTo(m);
     }
-  }, [customers, visits, selectedNb, layerVis.heat]);
+  }, [customers, visits, selectedNb, selectedSector, layerVis.heat]);
 
   // Current GPS Position
   useEffect(() => {

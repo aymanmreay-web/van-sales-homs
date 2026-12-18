@@ -4,9 +4,13 @@ import * as XLSX from 'xlsx';
 import type { User } from '@supabase/supabase-js';
 import {
   DEFAULT_SETTINGS,
+  EAST_NEIGHBORHOODS,
+  getNeighborhoodSector,
   NEIGHBORHOODS,
   NO_PURCHASE_REASONS,
   TILE_LAYERS,
+  WEST_NEIGHBORHOODS,
+  type HomsSector,
 } from './constants';
 import { getAll, putRaw, saveEntity, softDeleteEntity } from './lib/db';
 import {
@@ -96,6 +100,7 @@ export function App() {
   const [planNbs, setPlanNbs] = useState<string[]>([]);
   const [currentPlan, setCurrentPlan] = useState<DailyPlan | null>(null);
 
+  const [selectedSector, setSelectedSector] = useState<'' | HomsSector>('');
   const [selectedNb, setSelectedNb] = useState('');
   const [online, setOnline] = useState(navigator.onLine);
   const [toastMsg, setToastMsg] = useState('');
@@ -401,7 +406,11 @@ export function App() {
     setSheet('list');
   };
 
-  const shownCustomers = customers.filter((c) => !selectedNb || c.neighborhood === selectedNb);
+  const shownCustomers = customers.filter(
+    (c) =>
+      (!selectedSector || getNeighborhoodSector(c.neighborhood) === selectedSector) &&
+      (!selectedNb || c.neighborhood === selectedNb)
+  );
   const filteredList = shownCustomers.filter((c) => {
     const q = qFilter.trim().toLowerCase();
     if (
@@ -531,18 +540,46 @@ export function App() {
   return (
     <div className="h-full w-full relative overflow-hidden" dir="rtl">
       {/* Top Bar */}
-      <header className="fixed top-0 inset-x-0 z-[1000] flex items-center gap-2 px-2.5 py-2 bg-[#0b0f14ee] backdrop-blur border-b border-line no-print">
+      <header className="fixed top-0 inset-x-0 z-[1000] flex items-center gap-1.5 px-2.5 py-2 bg-[#0b0f14ee] backdrop-blur border-b border-line no-print">
+        <select
+          dir="rtl"
+          aria-label="القطاع"
+          value={selectedSector}
+          onChange={(e) => {
+            const sec = e.target.value as '' | HomsSector;
+            setSelectedSector(sec);
+            setSelectedNb('');
+          }}
+          className="bg-card border border-line rounded-xl px-2 min-h-[44px] text-xs sm:text-sm font-bold shrink-0"
+        >
+          <option value="">كل حمص</option>
+          <option value="الشرقية">حمص الشرقية</option>
+          <option value="الغربية">حمص الغربية</option>
+        </select>
         <select
           dir="rtl"
           aria-label="الحي"
           value={selectedNb}
           onChange={(e) => handleSelectNb(e.target.value)}
-          className="flex-1 min-w-0 bg-card border border-line rounded-xl px-3 min-h-[44px] text-sm font-bold"
+          className="flex-1 min-w-0 bg-card border border-line rounded-xl px-2.5 min-h-[44px] text-xs sm:text-sm font-bold"
         >
-          <option value="">كل حمص (16 حيًا)</option>
-          {NEIGHBORHOODS.map((n) => (
-            <option key={n} value={n}>{n}</option>
-          ))}
+          <option value="">
+            {selectedSector ? `كل أحياء ${selectedSector}` : `كل الأحياء (${NEIGHBORHOODS.length})`}
+          </option>
+          {(!selectedSector || selectedSector === 'الشرقية') && (
+            <optgroup label="أحياء حمص الشرقية">
+              {EAST_NEIGHBORHOODS.map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </optgroup>
+          )}
+          {(!selectedSector || selectedSector === 'الغربية') && (
+            <optgroup label="أحياء حمص الغربية">
+              {WEST_NEIGHBORHOODS.map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <div className="text-xs text-[#9aa7b8] whitespace-nowrap flex items-center gap-1.5">
           <span>{online ? '🟢' : '🔴'}</span>
@@ -559,6 +596,7 @@ export function App() {
         streets={streets}
         tracks={tracks}
         selectedNb={selectedNb}
+        selectedSector={selectedSector}
         baseLayer={settings.base_layer}
         layerVis={layerVis}
         me={me}

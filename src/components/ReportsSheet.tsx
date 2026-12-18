@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Chart from 'chart.js/auto';
 import * as XLSX from 'xlsx';
-import { NEIGHBORHOODS, NO_PURCHASE_REASONS } from '../constants';
+import { EAST_NEIGHBORHOODS, NEIGHBORHOODS, NO_PURCHASE_REASONS, WEST_NEIGHBORHOODS, type HomsSector } from '../constants';
 import { getCustomerDebt, getLastVisit } from '../lib/helpers';
 import type { Customer, Receivable, Street, Track, Visit } from '../types';
 
@@ -23,6 +23,7 @@ export function ReportsSheet({
   onClose,
 }: ReportsSheetProps) {
   const [period, setPeriod] = useState<'day' | 'week' | 'month' | 'custom'>('day');
+  const [sector, setSector] = useState<'' | HomsSector>('');
   const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -42,7 +43,9 @@ export function ReportsSheet({
   };
 
   const vs = visits.filter((v) => inRange(v.visited_at));
-  const rows = NEIGHBORHOODS.map((n) => {
+  const targetNbs =
+    sector === 'الشرقية' ? EAST_NEIGHBORHOODS : sector === 'الغربية' ? WEST_NEIGHBORHOODS : NEIGHBORHOODS;
+  const rows = targetNbs.map((n) => {
     const cs = customers.filter((c) => c.neighborhood === n);
     const ids = new Set(cs.map((c) => c.id));
     const vv = vs.filter((v) => ids.has(v.customer_id));
@@ -148,6 +151,20 @@ export function ReportsSheet({
             }`}
           >
             {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex gap-1.5 flex-wrap no-print">
+        {(['', 'الشرقية', 'الغربية'] as const).map((s) => (
+          <button
+            key={s || 'all'}
+            onClick={() => setSector(s)}
+            className={`flex-1 min-h-[36px] rounded-xl text-xs font-bold border ${
+              sector === s ? 'bg-[#38bdf8] text-black border-[#38bdf8]' : 'bg-card border-line'
+            }`}
+          >
+            {s ? `حمص ${s}` : 'كل حمص'}
           </button>
         ))}
       </div>

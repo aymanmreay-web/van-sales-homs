@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { NEIGHBORHOODS } from '../constants';
+import { getNeighborhoodSector, NEIGHBORHOODS } from '../constants';
 import { getBoundary, parseKmlOrGeoJson } from '../lib/geo';
 import { fetchAllPaged, sb } from '../lib/supabase';
 import type { RepProfile } from '../types';
@@ -388,7 +388,10 @@ export function AdminPortal({
               return (
                 <div key={n} className="bg-card border border-line rounded-xl p-2.5 flex items-center justify-between gap-2">
                   <div>
-                    <b className="text-sm">{n}</b>
+                    <b className="text-sm">{n}</b>{' '}
+                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-card2 border border-line text-[#9aa7b8]">
+                      حمص {getNeighborhoodSector(n)}
+                    </span>
                     <div className="text-xs text-[#9aa7b8]">
                       {hasDb ? '✅ محفوظة مركزيًا' : hasLocal ? '💾 محفوظة محليًا' : '⚠️ غير محددة'}
                     </div>
