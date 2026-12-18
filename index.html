@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Van Sales حمص</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b0f14">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0b0f14;--card:#161d27;--line:#2a3544;--tx:#f2f5f9;--mut:#9aa7b8;--ac:#ffb300;--ok:#2ecc71;--wn:#ff8a3d;--er:#ff5252;--gr:#7b8794}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--tx);font:17px/1.5 Cairo,"Noto Naskh Arabic",system-ui,sans-serif}
+#top{position:fixed;inset:0 0 auto;z-index:1000;display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 8px) 10px 8px;background:#0b0f14ee}
+#top select{flex:1;min-width:0}
+#pill{font-size:13px;color:var(--mut);white-space:nowrap}
+#map{position:fixed;inset:0;z-index:1}
+.fabs{position:fixed;z-index:1000;inset-inline-start:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);display:flex;flex-direction:column;gap:10px}
+button,select,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:46px}
+button{cursor:pointer;font-weight:700}
+.fab{min-width:56px;min-height:56px;border-radius:28px;font-size:22px;box-shadow:0 4px 14px #000a}
+.pri{background:var(--ac);color:#111;border-color:var(--ac)}
+.ok{background:var(--ok);color:#06210f}.er{background:var(--er);color:#fff}
+#sheet{position:fixed;z-index:2000;inset:auto 0 0;max-height:88vh;overflow:auto;background:#10161d;border-top:2px solid var(--line);border-radius:20px 20px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom,0px) + 18px);display:none}
+#sheet.on{display:block}
+.row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}.row>*{flex:1}
+label{display:block;color:var(--mut);font-size:14px;margin-top:10px}
+input,select,textarea{width:100%}
+.cust{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+.cust h4{margin:0 0 4px;font-size:18px}.mut{color:var(--mut);font-size:14px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-inline-end:6px}
+.err{color:var(--er);font-size:14px}
+#toast{position:fixed;z-index:3000;top:70px;inset-inline:16px;background:#000d;border:1px solid var(--line);padding:10px;border-radius:12px;display:none;text-align:center}
+.x{float:left;min-width:46px}
+</style></head><body>
+<div id="top"><select id="nbSel" aria-label="الحي"></select><span id="pill"></span></div>
+<div id="map"></div>
+<div class="fabs">
+ <button class="fab pri" id="bTrack" data-act="track" aria-label="تتبع">▶</button>
+ <button class="fab" data-act="add" aria-label="إضافة عميل">＋</button>
+ <button class="fab" data-act="list" aria-label="العملاء">☰</button>
+ <button class="fab" data-act="sync" aria-label="مزامنة">🔄</button>
+</div>
+<div id="sheet"></div><div id="toast"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+const NB=["الخالدية","البياضة","وادي الذهب","النزهة","عكرمة","السبيل","كرم الزيتون","كرم اللوز","فيروزة","زيدل","الأرمن","العباسية - المهاجرين","ضاحية الوليد","الزهراء","جب الجندلي","حمص القديمة"];
+const REASONS=[[1,"صاحب المحل أو المسؤول غير موجود"],[2,"المحل مغلق مؤقتًا"],[3,"لا تتوفر سيولة نقدية"],[4,"يطلب سعرًا مخفضًا أو عرضًا"],[5,"محل جملة ويطلب سعر الجملة"],[6,"يطلب فاتورة آجلة"],[7,"لديه مخزون كافٍ"],[8,"غير مهتم حاليًا"],[9,"يتعامل مع مورد آخر"],[10,"سبب آخر"]];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const DEV=localStorage.dev||(localStorage.dev=crypto.randomUUID());
+const nowISO=()=>new Date().toISOString();
+function toast(m){const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",2600)}
+
+/* ---------- IndexedDB (offline-first) ---------- */
+let db;
+const openDB=()=>new Promise((res,rej)=>{const q=indexedDB.open("vansales",1);
+ q.onupgradeneeded=()=>{["customers","visits","queue","tracks"].forEach(n=>q.result.createObjectStore(n,{keyPath:"id"}))};
+ q.onsuccess=()=>{db=q.result;res()};q.onerror=()=>rej(q.error)});
+const st=(s,m)=>db.transaction(s,m).objectStore(s);
+const rq=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const getAll=s=>rq(st(s).getAll());
+async function save(s,o){const n=nowISO();o.id??=crypto.randomUUID();o.created_at??=n;o.updated_at=n;o.version=(o.version||0)+1;o.device_id=DEV;
+ await rq(st(s,"readwrite").put(o));
+ if(s!=="tracks")await rq(st("queue","readwrite").put({id:crypto.randomUUID(),table:s,record_id:o.id,queued_at:n}));return o}
+const softDelete=(s,o)=>save(s,Object.assign(o,{deleted_at:nowISO()}));
+
+/* ---------- Map with tile fallback ---------- */
+const LAYERS=[
+ ["https://tile.openstreetmap.org/{z}/{x}/{y}.png","© OpenStreetMap"],
+ ["https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png","© OpenStreetMap © CARTO"],
+ ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}","Tiles © Esri"]];
+const map=L.map("map",{zoomControl:false}).setView([34.7324,36.7137],14);
+let li=0,errs=0,tl;
+function setLayer(i){if(tl)map.removeLayer(tl);li=i;errs=0;tl=L.tileLayer(LAYERS[i][0],{maxZoom:19,attribution:LAYERS[i][1],crossOrigin:true}).addTo(map);
+ tl.on("tileerror",()=>{if(++errs>=6){setLayer((li+1)%LAYERS.length);toast("تم تبديل طبقة الخريطة تلقائيًا")}})}
+setLayer(0);
+let me=null,meMarker=null;
+
+/* ---------- State ---------- */
+let C=[],V=[],nb="",Q=0;
+const lastV=id=>V.filter(v=>v.customer_id===id).sort((a,b)=>b.visited_at.localeCompare(a.visited_at))[0];
+const debt=id=>V.filter(v=>v.customer_id===id&&v.purchased).reduce((s,v)=>s+(+v.order_total||0)-(+v.amount_paid||0),0);
+const col=c=>{const v=lastV(c.id);return !v?"var(--gr)":v.purchased?"var(--ok)":"var(--wn)"};
+const hex=c=>{const v=lastV(c.id);return !v?"#7b8794":v.purchased?"#2ecc71":"#ff8a3d"};
+const shown=()=>C.filter(c=>!nb||c.neighborhood===nb);
+async function refresh(){C=(await getAll("customers")).filter(c=>!c.deleted_at);V=(await getAll("visits")).filter(v=>!v.deleted_at);Q=(await getAll("queue")).length;draw();pill()}
+const mk=L.layerGroup().addTo(map);
+function draw(){mk.clearLayers();shown().forEach(c=>{if(c.lat==null)return;
+ L.circleMarker([c.lat,c.lng],{radius:c.is_vip?11:8,color:"#fff",weight:2,fillColor:hex(c),fillOpacity:.95}).on("click",()=>openCard(c.id)).addTo(mk)})}
+function pill(){$("#pill").textContent=(navigator.onLine?"🟢":"🔴")+" غير مُزامن: "+Q+(trk.on?" • "+(trk.d/1000).toFixed(2)+" كم":"")}
+addEventListener("online",pill);addEventListener("offline",pill);
+
+/* ---------- GPS tracking (route line only) ---------- */
+const trk={on:false,id:null,line:null,pts:[],d:0,wl:null,t0:0};
+async function startTrack(){
+ if(!navigator.geolocation)return toast("GPS غير مدعوم");
+ trk.on=true;trk.pts=[];trk.d=0;trk.t0=nowISO();
+ trk.line=L.polyline([],{color:"#ffb300",weight:5}).addTo(map);
+ try{trk.wl=await navigator.wakeLock?.request("screen")}catch(e){}
+ toast("أبقِ الشاشة مضيئة والتطبيق في الواجهة أثناء التتبع");
+ trk.id=navigator.geolocation.watchPosition(p=>{
+  const ll=[p.coords.latitude,p.coords.longitude];me=ll;
+  if(meMarker)meMarker.setLatLng(ll);else meMarker=L.circleMarker(ll,{radius:9,color:"#fff",fillColor:"#2d8cff",fillOpacity:1}).addTo(map);
+  if(p.coords.accuracy>50)return;
+  const last=trk.pts[trk.pts.length-1];
+  if(last){const d=map.distance(last,ll);if(d<4)return;trk.d+=d}
+  trk.pts.push(ll);trk.line.addLatLng(ll);map.panTo(ll);pill()
+ },e=>toast("خطأ GPS: "+e.message),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+ $("#bTrack").textContent="⏹";$("#bTrack").classList.replace("pri","er")}
+async function stopTrack(){
+ navigator.geolocation.clearWatch(trk.id);trk.on=false;try{await trk.wl?.release()}catch(e){}
+ if(trk.pts.length>1)await save("tracks",{started_at:trk.t0,ended_at:nowISO(),distance_m:Math.round(trk.d),points:trk.pts});
+ $("#bTrack").textContent="▶";$("#bTrack").classList.replace("er","pri");
+ toast("تم حفظ الجولة: "+(trk.d/1000).toFixed(2)+" كم");pill()}
+document.addEventListener("visibilitychange",async()=>{if(trk.on&&document.visibilityState==="visible"){try{trk.wl=await navigator.wakeLock?.request("screen")}catch(e){}}});
+const where=()=>new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(p=>res({ll:[p.coords.latitude,p.coords.longitude],acc:p.coords.accuracy}),rej,{enableHighAccuracy:true,timeout:15000}));
+
+/* ---------- Sheets ---------- */
+const sh=$("#sheet");
+const open=h=>{sh.innerHTML='<button class="x" data-act="close">✕</button>'+h;sh.classList.add("on");sh.scrollTop=0};
+const close=()=>sh.classList.remove("on");
+const nbOpts=sel=>NB.map(n=>`<option${n===sel?" selected":""}>${esc(n)}</option>`).join("");
+const phoneOK=p=>/^09\d{8}$/.test(p);
+const wa=p=>"https://wa.me/963"+p.slice(1);
+const tel=p=>"tel:+963"+p.slice(1);
+
+/* ---------- Customer form ---------- */
+let draft=null;
+function formHTML(){const d=draft;return `<h3>${d.id?"تعديل عميل":"إضافة عميل"}</h3>
+<label>اسم المحل *</label><input id="f_shop" value="${esc(d.shop_name)}">
+<label>اسم صاحب المحل</label><input id="f_owner" value="${esc(d.owner_name)}">
+<label>الهاتف (09XXXXXXXX)</label><input id="f_phone" inputmode="numeric" maxlength="10" value="${esc(d.phone)}"><div id="f_err" class="err"></div>
+<div class="row"><div><label>الحي</label><select id="f_nb">${nbOpts(d.neighborhood)}</select></div><div><label>التصنيف</label><select id="f_gr">${["A","B","C"].map(g=>`<option${g===d.grade?" selected":""}>${g}</option>`).join("")}</select></div></div>
+<label>الحارة/الشارع (اختياري)</label><input id="f_st" value="${esc(d.street_name)}">
+<label>ملاحظات</label><textarea id="f_n" rows="2">${esc(d.notes)}</textarea>
+<label><input type="checkbox" id="f_vip" style="width:auto;min-height:0"${d.is_vip?" checked":""}> ⭐ عميل مفضّل VIP</label>
+<div class="mut" id="f_loc">${d.lat!=null?"📍 "+d.lat.toFixed(5)+" , "+d.lng.toFixed(5)+(d.acc?" (دقة ±"+Math.round(d.acc)+"م)":""):"⚠️ لم يُحدَّد الموقع بعد"}</div>
+<div class="row"><button data-act="locMe">📍 موقعي الحالي</button><button data-act="locMap">🗺 حدد على الخريطة</button></div>
+<div class="row"><button class="pri" data-act="saveCust">حفظ</button></div>`}
+function readForm(){Object.assign(draft,{shop_name:$("#f_shop").value.trim(),owner_name:$("#f_owner").value.trim(),phone:$("#f_phone").value.trim(),neighborhood:$("#f_nb").value,grade:$("#f_gr").value,street_name:$("#f_st").value.trim(),notes:$("#f_n").value.trim(),is_vip:$("#f_vip").checked})}
+const blank=()=>({shop_name:"",owner_name:"",phone:"",neighborhood:nb||NB[0],grade:"B",street_name:"",notes:"",is_vip:false,lat:null,lng:null,acc:null,category:"غذائيات",status:"active"});
+function newCust(){draft=blank();open(formHTML())}
+async function saveCust(){readForm();const e=$("#f_err");e.textContent="";
+ if(!draft.shop_name){e.textContent="اسم المحل مطلوب";return}
+ if(draft.phone&&!phoneOK(draft.phone)){e.textContent="رقم غير صحيح: يجب أن يكون 09 ثم 8 أرقام";return}
+ if(draft.lat==null){e.textContent="حدد موقع المحل أولًا";return}
+ const dup=C.find(c=>c.id!==draft.id&&((draft.phone&&c.phone===draft.phone)||(c.lat!=null&&map.distance([c.lat,c.lng],[draft.lat,draft.lng])<15&&c.shop_name===draft.shop_name)));
+ if(dup&&!confirm("يوجد عميل مشابه: "+dup.shop_name+" — هل تريد الحفظ على أي حال؟"))return;
+ if(!draft.id)draft.customer_number="C-"+String(C.length+1).padStart(4,"0");
+ await save("customers",draft);close();await refresh();toast("تم الحفظ")}
+
+/* ---------- Customer list / card ---------- */
+function cardHTML(c){const v=lastV(c.id),d=debt(c.id);return `<div class="cust"><h4><span class="dot" style="background:${col(c)}"></span>${c.is_vip?"⭐ ":""}${esc(c.shop_name)} <span class="mut">${esc(c.customer_number||"")}</span></h4>
+<div class="mut">${esc(c.owner_name)} • ${esc(c.neighborhood)} • ${esc(c.grade||"")}</div>
+<div class="mut">${v?"آخر زيارة: "+new Date(v.visited_at).toLocaleDateString("ar-SY")+(v.purchased?" (اشترى "+(v.order_total||0)+")":" (لم يشترِ)"):"لم يُزَر بعد"}${d>0?` • <b style="color:var(--er)">دين: ${d}</b>`:""}</div>
+${c.notes?`<div class="mut">📝 ${esc(c.notes)}</div>`:""}
+<div class="row">${c.phone?`<a href="${tel(c.phone)}"><button>📞 اتصال</button></a><a href="${wa(c.phone)}" target="_blank" rel="noopener"><button>💬 واتساب</button></a>`:""}</div>
+<div class="row"><button class="ok" data-act="visit" data-id="${c.id}">✔ تسجيل زيارة</button><button data-act="loc" data-id="${c.id}">🗺</button><button data-act="edit" data-id="${c.id}">✏️</button><button data-act="del" data-id="${c.id}">🗑</button></div></div>`}
+function openCard(id){const c=C.find(x=>x.id===id);if(c)open(cardHTML(c))}
+function listHTML(q){q=(q||"").trim();const rows=shown().filter(c=>!q||[c.shop_name,c.owner_name,c.phone,c.customer_number].join(" ").includes(q));
+ return rows.length?rows.map(cardHTML).join(""):'<p class="mut">لا يوجد عملاء في هذا الحي بعد. اضغط ＋ لإضافة أول عميل.</p>'}
+function openList(){open(`<h3>العملاء (${shown().length})</h3><input id="q" placeholder="🔍 بحث بالاسم أو الهاتف أو الرقم"><div class="row"><button data-act="today">📤 ملخص اليوم</button><button data-act="export">💾 نسخ JSON</button></div><div id="lst">${listHTML()}</div>`);
+ $("#q").oninput=e=>$("#lst").innerHTML=listHTML(e.target.value)}
+
+/* ---------- Visit flow (3 steps) ---------- */
+let vs=null;
+function visitStep(){const c=C.find(x=>x.id===vs.cid);let h=`<h3>زيارة: ${esc(c.shop_name)}</h3>`;
+ if(vs.step===1)h+=`<p>هل تمت الزيارة؟</p><div class="row"><button class="ok" data-act="v1" data-v="1">نعم</button><button data-act="close">لا بعد</button></div>`;
+ else if(vs.step===2)h+=`<p>هل اشترى؟</p><div class="row"><button class="ok" data-act="v2" data-v="1">نعم اشترى</button><button class="er" data-act="v2" data-v="0">لم يشترِ</button></div>`;
+ else if(vs.step===3&&vs.purchased)h+=`<label>إجمالي الفاتورة</label><input id="v_tot" type="number" inputmode="decimal" min="0"><label>المدفوع الآن</label><input id="v_paid" type="number" inputmode="decimal" min="0"><div class="mut">الفرق يُسجَّل كدين آجل على العميل.</div><div class="row"><button class="pri" data-act="vsave">حفظ الزيارة</button></div>`;
+ else h+=`<label>السبب</label><select id="v_rs">${REASONS.map(r=>`<option value="${r[0]}">${r[1]}</option>`).join("")}</select><label>ملاحظة</label><input id="v_nt"><label><input type="checkbox" id="v_fu" style="width:auto;min-height:0"> متابعة لاحقة</label><input id="v_fd" type="date"><div class="row"><button class="pri" data-act="vsave">حفظ الزيارة</button></div>`;
+ open(h)}
+async function saveVisit(){const o={customer_id:vs.cid,visited:true,purchased:vs.purchased,visited_at:nowISO(),follow_up_needed:false};
+ if(me){const c=C.find(x=>x.id===vs.cid);if(c.lat!=null){o.visit_lat=me[0];o.visit_lng=me[1];o.distance_from_shop_m=Math.round(map.distance(me,[c.lat,c.lng]));if(o.distance_from_shop_m>100)toast("تنبيه: أنت بعيد "+o.distance_from_shop_m+" م عن المحل")}}
+ if(vs.purchased){o.order_total=+$("#v_tot").value||0;o.amount_paid=+$("#v_paid").value||0;o.payment_method=o.amount_paid>=o.order_total?"cash":o.amount_paid>0?"partial":"deferred"}
+ else{o.no_purchase_reason_id=+$("#v_rs").value;o.no_purchase_note=$("#v_nt").value.trim();o.follow_up_needed=$("#v_fu").checked;o.follow_up_date=$("#v_fd").value||null}
+ const s=await save("visits",o);close();await refresh();
+ toast("تم التسجيل — اضغط لإلغاء خلال 10 دقائق من «ملخص اليوم»");return s}
+
+/* ---------- Summary, export, sync ---------- */
+function today(){const d=new Date().toDateString();const vs2=V.filter(v=>new Date(v.visited_at).toDateString()===d);
+ const p=vs2.filter(v=>v.purchased),tot=p.reduce((s,v)=>s+(+v.order_total||0),0),cash=p.reduce((s,v)=>s+(+v.amount_paid||0),0);
+ const rs={};vs2.filter(v=>!v.purchased).forEach(v=>{const r=REASONS.find(x=>x[0]===v.no_purchase_reason_id);const k=r?r[1]:"—";rs[k]=(rs[k]||0)+1});
+ let t=`📋 ملخص ${new Date().toLocaleDateString("ar-SY")}\nالزيارات: ${vs2.length}\nاشتروا: ${p.length}\nالمبيعات: ${tot}\nالمحصّل: ${cash}\nآجل: ${tot-cash}\nالمسافة المقطوعة: ${(trk.d/1000).toFixed(2)} كم`;
+ const r=Object.entries(rs);if(r.length)t+="\nأسباب عدم الشراء:\n"+r.map(([k,n])=>"• "+k+": "+n).join("\n");
+ return {t,vs2}}
+function showToday(){const {t,vs2}=today();open(`<h3>ملخص اليوم</h3><pre style="white-space:pre-wrap;font:inherit">${esc(t)}</pre><div class="row"><a href="https://wa.me/?text=${encodeURIComponent(t)}" target="_blank" rel="noopener"><button class="ok">📤 مشاركة واتساب</button></a></div>
+${vs2.length?"<h4>زيارات اليوم</h4>"+vs2.map(v=>{const c=C.find(x=>x.id===v.customer_id);return `<div class="cust">${esc(c?c.shop_name:"؟")} — ${v.purchased?"اشترى "+(v.order_total||0):"لم يشترِ"}<div class="row"><button class="er" data-act="undo" data-id="${v.id}">↩ تراجع</button></div></div>`}).join(""):""}`)}
+async function exportJSON(){const data={version:2,exported_at:nowISO(),customers:await getAll("customers"),visits:await getAll("visits"),tracks:await getAll("tracks")};
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));a.download="vansales-backup-"+nowISO().slice(0,10)+".json";a.click()}
+function syncInfo(){open(`<h3>المزامنة</h3><p>سجلات بانتظار الرفع: <b>${Q}</b></p><p class="mut">الرفع إلى Supabase (تسجيل الدخول + RLS) لم يُفعَّل بعد في هذه النسخة؛ كل بياناتك محفوظة محليًا. استخدم «نسخ JSON» من قائمة العملاء كنسخة احتياطية.</p>`)}
+
+/* ---------- Events ---------- */
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-act]");if(!b)return;const a=b.dataset.act,id=b.dataset.id,c=id&&C.find(x=>x.id===id);
+ try{switch(a){
+  case"close":close();break;
+  case"track":trk.on?await stopTrack():await startTrack();break;
+  case"add":newCust();break;case"list":openList();break;case"sync":syncInfo();break;
+  case"today":showToday();break;case"export":exportJSON();break;
+  case"locMe":{readForm();toast("جارٍ تحديد الموقع…");const w=await where();draft.lat=w.ll[0];draft.lng=w.ll[1];draft.acc=w.acc;open(formHTML());if(w.acc>30)toast("دقة الموقع ضعيفة (±"+Math.round(w.acc)+"م)");break}
+  case"locMap":{readForm();close();toast("اضغط على موقع المحل في الخريطة");map.once("click",ev=>{draft.lat=ev.latlng.lat;draft.lng=ev.latlng.lng;draft.acc=null;open(formHTML())});break}
+  case"saveCust":await saveCust();break;
+  case"edit":draft={...c};open(formHTML());break;
+  case"del":if(confirm("حذف «"+c.shop_name+"»؟"))await softDelete("customers",c),close(),await refresh();break;
+  case"loc":close();if(c.lat!=null){map.setView([c.lat,c.lng],18)}break;
+  case"visit":vs={cid:id,step:1};visitStep();break;
+  case"v1":vs.step=2;visitStep();break;
+  case"v2":vs.purchased=b.dataset.v==="1";vs.step=3;visitStep();break;
+  case"vsave":await saveVisit();break;
+  case"undo":{const v=V.find(x=>x.id===id);if(v){await softDelete("visits",v);await refresh();showToday()}break}
+ }}catch(err){toast("خطأ: "+(err.message||err))}});
+$("#nbSel").innerHTML='<option value="">كل حمص</option>'+NB.map(n=>`<option>${esc(n)}</option>`).join("");
+$("#nbSel").onchange=e=>{nb=e.target.value;draw()};
+openDB().then(refresh).catch(e=>toast("تعذر فتح قاعدة البيانات: "+e));
+if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+</script></body></html>
