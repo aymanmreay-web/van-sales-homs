@@ -114,7 +114,7 @@ async function startTrack(){
   const last=trk.pts[trk.pts.length-1];
   if(last){const d=map.distance(last,ll);if(d<4)return;trk.d+=d}
   trk.pts.push(ll);trk.line.addLatLng(ll);map.panTo(ll);pill()
- },e=>toast("خطأ GPS: "+e.message),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+ },e=>toast(gerr(e)),{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
  $("#bTrack").textContent="⏹";$("#bTrack").classList.replace("pri","er")}
 async function stopTrack(){
  navigator.geolocation.clearWatch(trk.id);trk.on=false;try{await trk.wl?.release()}catch(e){}
@@ -202,18 +202,30 @@ async function exportJSON(){const data={version:2,exported_at:nowISO(),customers
 const bl=L.layerGroup().addTo(map);
 const nbCol=n=>"hsl("+(NB.indexOf(n)*47%360)+",85%,60%)";
 const OVS=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter"];
+async function ovFetch(q){let why="";
+ for(const u of OVS){try{const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"data="+encodeURIComponent(q)});const t=await r.text();
+  if(!r.ok){why="HTTP "+r.status;continue}
+  if(t.trim()[0]==="<"){const m=t.match(/<remark>([\s\S]*?)<\/remark>|<strong[^>]*>([\s\S]*?)<\/strong>|<p>([\s\S]*?)<\/p>/i);why=((m&&(m[1]||m[2]||m[3]))||"استجابة XML").replace(/<[^>]+>/g,"").trim().slice(0,90);continue}
+  return JSON.parse(t)}catch(e){why=String(e.message||e)}}
+ throw new Error(why)}
+const inHoms=rs=>rs.some(r=>r.some(p=>p[0]>34.6&&p[0]<34.9&&p[1]>36.5&&p[1]<36.95));
+async function nomRings(n){const r=await fetch("https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&limit=5&accept-language=ar&q="+encodeURIComponent(n+"، حمص"));if(!r.ok)return[];
+ for(const x of await r.json()){const g=x.geojson;if(!g)continue;let rs=[];
+  if(g.type==="Polygon")rs=[g.coordinates[0].map(c=>[c[1],c[0]])];else if(g.type==="MultiPolygon")rs=g.coordinates.map(p=>p[0].map(c=>[c[1],c[0]]));
+  if(rs.length&&inHoms(rs))return rs}
+ return[]}
 async function getBoundary(n){
  const k="bd_"+n;try{const s=localStorage.getItem(k);if(s)return JSON.parse(s)}catch(e){}
  const bb="(34.60,36.50,34.90,36.95)",pl2='["place"~"suburb|neighbourhood|quarter|city_block|village|locality"]';
  const q='[out:json][timeout:25];(nwr["name:ar"="'+n+'"]'+pl2+bb+';nwr["name"="'+n+'"]'+pl2+bb+';relation["name:ar"="'+n+'"]["boundary"]'+bb+';);out geom;';
- let j=null,why="";
- for(const u of OVS){try{const r=await fetch(u,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"data="+encodeURIComponent(q)});if(!r.ok){why="HTTP "+r.status;continue}j=await r.json();break}catch(e){why=String(e.message||e)}}
- if(!j)throw new Error(why);
- const rings=[];
- j.elements.forEach(e=>{if(e.type==="way"&&e.geometry)rings.push(e.geometry.map(p=>[p.lat,p.lon]));
-  if(e.type==="relation")(e.members||[]).forEach(m=>{if(m.geometry&&m.role!=="inner")rings.push(m.geometry.map(p=>[p.lat,p.lon]))})});
+ let rings=[],err=null;
+ try{const j=await ovFetch(q);j.elements.forEach(e=>{if(e.type==="way"&&e.geometry)rings.push(e.geometry.map(p=>[p.lat,p.lon]));
+  if(e.type==="relation")(e.members||[]).forEach(m=>{if(m.geometry&&m.role!=="inner")rings.push(m.geometry.map(p=>[p.lat,p.lon]))})})}catch(e){err=e}
+ if(!rings.length){try{rings=await nomRings(n)}catch(e){err=err||e}}
+ if(!rings.length&&err)throw err;
  if(rings.length)try{localStorage.setItem(k,JSON.stringify(rings))}catch(e){}
  return rings}
+const gerr=e=>e.code===1?"تم رفض إذن الموقع. فعّله من إعدادات المتصفح: أيقونة القفل بجانب الرابط ← الأذونات ← الموقع ← السماح، ثم أعد المحاولة":e.code===2?"تعذر تحديد الموقع. تأكد من تشغيل GPS في الهاتف":e.code===3?"انتهت مهلة تحديد الموقع، حاول في مكان مفتوح":"خطأ GPS: "+e.message;
 function fitCust(){const cs=shown().filter(c=>c.lat!=null);if(cs.length)map.fitBounds(L.latLngBounds(cs.map(c=>[c.lat,c.lng])),{padding:[50,50],maxZoom:17})}
 async function selectNB(n){nb=n;bl.clearLayers();draw();
  if(!n){map.setView([34.7324,36.7137],14);return}
@@ -315,7 +327,7 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-act]
   case"v2":vs.purchased=b.dataset.v==="1";vs.step=3;visitStep();break;
   case"vsave":await saveVisit();break;
   case"undo":{const v=V.find(x=>x.id===id);if(v){await softDelete("visits",v);await refresh();showToday()}break}
- }}catch(err){toast("خطأ: "+(err.message||err))}});
+ }}catch(err){toast(err&&typeof err.code==="number"&&err.code<4&&"PERMISSION_DENIED"in err?gerr(err):"خطأ: "+(err.message||err))}});
 $("#nbSel").innerHTML='<option value="">كل حمص</option>'+NB.map(n=>`<option>${esc(n)}</option>`).join("");
 $("#nbSel").onchange=e=>selectNB(e.target.value);
 openDB().then(refresh).then(initAuth).catch(e=>toast("تعذر فتح قاعدة البيانات: "+e));

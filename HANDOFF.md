@@ -97,7 +97,7 @@ Stores (keyPath `id`): `customers`, `visits`, `tracks`, `plans`, `queue`.
 
 ### 4.5 الحدود والأحياء
 - `NB` قائمة الأحياء الـ16 (الاسم العربي هو المفتاح في كل مكان؛ `neighborhood` نصي في العملاء).
-- `getBoundary(n)`: Overpass POST (3 خوادم بالتتابع)، يبحث `name:ar` أو `name` مع `place`، ويخزّن الحلقات (rings) في localStorage. عند الفشل: `fitCust()` يقرّب على عملاء الحي.
+- `getBoundary(n)`: Overpass POST (3 خوادم بالتتابع؛ يكشف استجابات XML الخاطئة ويعرض نصها) ثم **Nominatim** كاحتياطي (مضلعات GeoJSON، يُقبل فقط ما يقع ضمن إطار حمص)، يبحث `name:ar` أو `name` مع `place`، ويخزّن الحلقات (rings) في localStorage. عند الفشل: `fitCust()` يقرّب على عملاء الحي.
 
 ### 4.6 الخطة اليومية
 `pl = {id, nbs:[], plan_date, target_customer_ids}`. `targets()` = عملاء الأحياء المختارة غير المُزارين منذ `cycle0` + من زيروا اليوم (ليظهر التقدم). `order()` ترتيب أقرب جار من موقعك أو أول عميل.
