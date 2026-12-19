@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { getNeighborhoodSector, NEIGHBORHOODS } from '../constants';
-import { getBoundary, parseKmlOrGeoJson } from '../lib/geo';
+import { BUILT_IN_BOUNDARIES, getBoundary, parseKmlOrGeoJson } from '../lib/geo';
 import { fetchAllPaged, sb } from '../lib/supabase';
 import type { RepProfile } from '../types';
 
@@ -384,6 +384,7 @@ export function AdminPortal({
           <div className="space-y-1.5">
             {NEIGHBORHOODS.map((n) => {
               const hasLocal = Boolean(localStorage.getItem('bd_' + n));
+              const hasBuiltIn = Boolean(BUILT_IN_BOUNDARIES[n]?.length);
               const hasDb = Boolean(dbBoundaries[n]);
               return (
                 <div key={n} className="bg-card border border-line rounded-xl p-2.5 flex items-center justify-between gap-2">
@@ -393,7 +394,7 @@ export function AdminPortal({
                       حمص {getNeighborhoodSector(n)}
                     </span>
                     <div className="text-xs text-[#9aa7b8]">
-                      {hasDb ? '✅ محفوظة مركزيًا' : hasLocal ? '💾 محفوظة محليًا' : '⚠️ غير محددة'}
+                      {hasDb ? '✅ محفوظة مركزيًا' : hasBuiltIn ? '📦 مضمّنة بالتطبيق' : hasLocal ? '💾 محفوظة محليًا' : '⚠️ غير محددة'}
                     </div>
                   </div>
                   <div className="flex gap-1.5">

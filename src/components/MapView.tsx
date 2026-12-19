@@ -8,6 +8,7 @@ import 'leaflet.heat';
 import { getNeighborhoodSector, NEIGHBORHOODS, TILE_LAYERS, type HomsSector } from '../constants';
 import type { AppSettings, Customer, Street, Track, Visit } from '../types';
 import { getLastVisit } from '../lib/helpers';
+import { BUILT_IN_BOUNDARIES } from '../lib/geo';
 
 export interface LayerVisibility {
   customers: boolean;
@@ -222,8 +223,10 @@ export function MapView({
     if (!layerVis.boundaries || !selectedNb) return;
     try {
       const raw = localStorage.getItem('bd_' + selectedNb);
-      if (raw) {
-        const rings: [number, number][][] = JSON.parse(raw);
+      const rings: [number, number][][] | undefined = raw
+        ? JSON.parse(raw)
+        : BUILT_IN_BOUNDARIES[selectedNb];
+      if (rings?.length) {
         const col = nbColor(selectedNb);
         rings.forEach((r) =>
           L.polyline(r, { color: col, weight: 4, fill: true, fillColor: col, fillOpacity: 0.12 }).addTo(bl)

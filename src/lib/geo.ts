@@ -1,6 +1,9 @@
 import L from 'leaflet';
 import { NEIGHBORHOODS } from '../constants';
 import type { Customer } from '../types';
+import builtInBoundaries from '../data/boundaries.json';
+
+export const BUILT_IN_BOUNDARIES = builtInBoundaries as unknown as Record<string, [number, number][][]>;
 
 const OVS = [
   'https://overpass-api.de/api/interpreter',
@@ -94,6 +97,9 @@ export async function getBoundary(n: string, force = false): Promise<[number, nu
       if (s) return JSON.parse(s);
     } catch {
       // ignore
+    }
+    if (BUILT_IN_BOUNDARIES[n]?.length) {
+      return BUILT_IN_BOUNDARIES[n];
     }
   }
   const bb = '(34.60,36.50,34.90,36.95)';
@@ -190,9 +196,8 @@ export function detectNeighborhood(pt: [number, number] | null): string {
   for (const n of NEIGHBORHOODS) {
     try {
       const s = localStorage.getItem('bd_' + n);
-      if (!s) continue;
-      const rs: [number, number][][] = JSON.parse(s);
-      if (rs.some((r) => pointInRing(pt, r))) return n;
+      const rs: [number, number][][] | undefined = s ? JSON.parse(s) : BUILT_IN_BOUNDARIES[n];
+      if (rs && rs.some((r) => pointInRing(pt, r))) return n;
     } catch {
       // ignore
     }
