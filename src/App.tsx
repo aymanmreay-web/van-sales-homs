@@ -14,11 +14,13 @@ import {
 } from './constants';
 import { getAll, putRaw, saveEntity, softDeleteEntity } from './lib/db';
 import {
+  BUILT_IN_BOUNDARIES,
   detectNeighborhood,
   distToPolyMeters,
   fetchOverpassStreets,
   getBoundary,
   haversineMeters,
+  optimizeRoute2Opt,
 } from './lib/geo';
 import {
   gErr,
@@ -29,7 +31,7 @@ import {
   needsVisit,
   phoneOK,
 } from './lib/helpers';
-import { sb, syncNow } from './lib/supabase';
+import { isAdminUser, sb, syncNow } from './lib/supabase';
 import type {
   AppSettings,
   Customer,
@@ -69,7 +71,9 @@ type SheetType =
   | 'today'
   | 'trash'
   | 'admin'
-  | 'street';
+  | 'street'
+  | 'tourSummary'
+  | 'guide';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -98,6 +102,8 @@ export function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [queueCount, setQueueCount] = useState(0);
   const [planNbs, setPlanNbs] = useState<string[]>([]);
+  const [planOrderIds, setPlanOrderIds] = useState<string[]>([]);
+  const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [currentPlan, setCurrentPlan] = useState<DailyPlan | null>(null);
 
   const [selectedSector, setSelectedSector] = useState<'' | HomsSector>('');
@@ -134,6 +140,9 @@ export function App() {
   const [drawNb, setDrawNb] = useState('');
   const [drawPts, setDrawPts] = useState<[number, number][]>([]);
   const [pickLocationMode, setPickLocationMode] = useState(false);
+  const [streetBrushMode, setStreetBrushMode] = useState(false);
+  const [screenDimmed, setScreenDimmed] = useState(false);
+  const [lastTourStats, setLastTourStats] = useState<{ distKm: string; ptsCount: number } | null>(null);
 
   // GPS Tracking Refs
   const [tracking, setTracking] = useState(false);
@@ -263,19 +272,26 @@ export function App() {
     for (const s of streetsRef.current) {
       if (s.status === 'completed' || !s.geometry || s.geometry.length < 2) continue;
       if (distToPolyMeters(ll, s.geometry) <= rad) {
-        s._hits = (s._hits || 0) + 1;
+        // Count how many vertices of this street have been visited
+        const hitSet = new Set<number>((s as any)._hitIdx || []);
+        s.geometry.forEach((pt, idx) => {
+          if (haversineMeters(ll, pt) <= rad * 1.5) hitSet.add(idx);
+        });
+        (s as any)._hitIdx = [...hitSet];
+        const coverage = hitSet.size / s.geometry.length;
+
         if (s.status === 'pending') {
           s.status = 'in_progress';
           await saveEntity('streets', s);
           changed = true;
-        } else if (s.status === 'in_progress' && s._hits >= 3) {
+        } else if (s.status === 'in_progress' && (coverage >= 0.6 || hitSet.size >= Math.min(3, s.geometry.length))) {
           s.status = 'completed';
           await saveEntity('streets', s);
           await saveEntity('street_visits', {
             street_id: s.id,
             completed_at: new Date().toISOString(),
             method: 'auto_gps',
-            coverage_pct: 100,
+            coverage_pct: Math.round(coverage * 100),
           });
           showToast(`✔ تم اجتياز شارع: ${s.name}`);
           changed = true;
@@ -327,16 +343,22 @@ export function App() {
       setTracking(true);
       setTrackPts([]);
       setTrackDist(0);
-      try {
-        st.wl = (await navigator.wakeLock?.request('screen')) || null;
-      } catch {
-        // ignore
+      if (!settingsRef.current.screen_off_mode) {
+        try {
+          st.wl = (await navigator.wakeLock?.request('screen')) || null;
+        } catch {
+          // ignore
+        }
+        showToast('أبقِ الشاشة مضيئة أثناء التتبع (أو فعّل وضع إطفاء الشاشة لتوفير البطارية)');
+      } else {
+        setScreenDimmed(true);
+        showToast('🌙 وضع إطفاء الشاشة مفعّل لتوفير البطارية');
       }
-      showToast('أبقِ الشاشة مضيئة والتطبيق في الواجهة أثناء التتبع');
       startWatch();
     } else {
       if (st.watchId !== null) navigator.geolocation.clearWatch(st.watchId);
       st.on = false;
+      setScreenDimmed(false);
       try {
         await st.wl?.release();
       } catch {
@@ -351,7 +373,8 @@ export function App() {
         });
       }
       setTracking(false);
-      showToast(`تم حفظ الجولة: ${(st.dist / 1000).toFixed(2)} كم`);
+      setLastTourStats({ distKm: (st.dist / 1000).toFixed(2), ptsCount: st.pts.length });
+      setSheet('tourSummary');
       await refresh();
     }
   };
@@ -437,7 +460,7 @@ export function App() {
     );
   }).length;
 
-  const isAdmin = user?.app_metadata?.role === 'admin';
+  const isAdmin = isAdminUser(user);
   const detectedNb = detectNeighborhood(
     me || (mapRef.current ? [mapRef.current.getCenter().lat, mapRef.current.getCenter().lng] : null)
   );
@@ -618,18 +641,96 @@ export function App() {
             setSheet('card');
           }
         }}
-        onSelectStreet={(id) => {
+        onSelectStreet={async (id) => {
           const s = streets.find((x) => x.id === id);
-          if (s) {
-            setActiveStreet(s);
-            setSheet('street');
+          if (!s) return;
+          if (streetBrushMode) {
+            const nextStatus = s.status === 'completed' ? 'pending' : 'completed';
+            await saveEntity('streets', { ...s, status: nextStatus });
+            if (nextStatus === 'completed') {
+              await saveEntity('street_visits', {
+                street_id: s.id,
+                completed_at: new Date().toISOString(),
+                method: 'manual',
+                coverage_pct: 100,
+              });
+            }
+            await refresh();
+            showToast(nextStatus === 'completed' ? `✔ لُوّن الشارع: ${s.name}` : `↩ أُلغي تلوين: ${s.name}`);
+            return;
           }
+          setActiveStreet(s);
+          setSheet('street');
         }}
         onMapReady={(m) => {
           mapRef.current = m;
         }}
         onToast={showToast}
       />
+
+      {/* Active Distribution HUD (Next Customer in Plan) */}
+      {!sheet && !drawMode && planNbs.length > 0 && (() => {
+        const cyc0 = localStorage.cycle0 || '1970';
+        const unvisited = customers.filter(
+          (c) =>
+            planNbs.includes(c.neighborhood) &&
+            !skippedIds.includes(c.id) &&
+            !visits.some((v) => v.customer_id === c.id && isToday(v.visited_at)) &&
+            (!getLastVisit(visits, c.id) || getLastVisit(visits, c.id)!.visited_at < cyc0)
+        );
+        const ordered = optimizeRoute2Opt(unvisited, me);
+        const nextC = ordered[0];
+        if (!nextC) return null;
+        const dStr =
+          me && nextC.lat != null && nextC.lng != null
+            ? `${Math.round(haversineMeters(me, [nextC.lat, nextC.lng]))}م`
+            : nextC.neighborhood;
+        return (
+          <div className="fixed top-16 inset-x-3 z-[1000] bg-[#10161df2] backdrop-blur border border-ac/60 rounded-2xl p-2.5 shadow-xl flex items-center justify-between gap-2 no-print">
+            <div className="min-w-0">
+              <div className="text-[11px] text-ac font-bold">التوزيع السريع • متبقي {ordered.length}</div>
+              <div className="text-sm font-bold truncate">{nextC.shop_name}</div>
+              <div className="text-xs text-[#9aa7b8] truncate">{nextC.neighborhood} • {dStr}</div>
+            </div>
+            <div className="flex gap-1.5 shrink-0">
+              {nextC.lat != null && nextC.lng != null && (
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${nextC.lat},${nextC.lng}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <button className="min-h-[40px] px-2.5 bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/50 rounded-xl text-xs font-bold">
+                    🧭
+                  </button>
+                </a>
+              )}
+              <button
+                onClick={() => { setActiveCustomer(nextC); setSheet('visit'); }}
+                className="min-h-[40px] px-3 bg-[#2ecc71] text-[#06210f] rounded-xl text-xs font-bold"
+              >
+                ✔ زيارة
+              </button>
+              <button
+                onClick={() => setSkippedIds((prev) => [...prev, nextC.id])}
+                className="min-h-[40px] px-2.5 bg-card border border-line rounded-xl text-xs font-bold"
+                title="تخطي"
+              >
+                ⏭
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Street Brush Mode Banner */}
+      {streetBrushMode && (
+        <div className="fixed top-16 inset-x-3 z-[1500] bg-[#10161df2] border border-[#2ecc71] rounded-2xl p-2.5 flex items-center justify-between gap-2 no-print">
+          <div className="text-xs sm:text-sm font-bold">🖌️ وضع تلوين الشوارع اليدوي: انقر على أي شارع لتلوينه أو إلغاء تلوينه</div>
+          <button onClick={() => setStreetBrushMode(false)} className="px-3 py-1.5 bg-[#2ecc71] text-[#06210f] rounded-xl text-xs font-bold">
+            إنهاء
+          </button>
+        </div>
+      )}
 
       {/* Draw Boundary Bar */}
       {drawMode && (
@@ -740,6 +841,15 @@ export function App() {
 
       {/* Right FABs */}
       <div className="fixed z-[1000] end-3 bottom-4 flex flex-col gap-2 no-print">
+        {tracking && (
+          <button
+            onClick={() => setScreenDimmed(true)}
+            className="min-w-[52px] min-h-[52px] rounded-full text-xl bg-black border border-ac text-ac shadow-lg"
+            title="إطفاء الشاشة لتوفير البطارية"
+          >
+            🌙
+          </button>
+        )}
         <button
           onClick={() => setSheet('layers')}
           className="min-w-[52px] min-h-[52px] rounded-full text-xl bg-card border border-line shadow-lg"
@@ -826,6 +936,26 @@ export function App() {
             </button>
           </div>
           {loginErr && <p className="text-sm text-[#ff5252]">{loginErr}</p>}
+        </div>
+      )}
+
+      {/* AMOLED Screen-Off Battery Saver Overlay */}
+      {screenDimmed && (
+        <div
+          onDoubleClick={() => setScreenDimmed(false)}
+          className="fixed inset-0 z-[5200] bg-black flex flex-col items-center justify-center p-6 text-center select-none"
+        >
+          <div className="text-neutral-600 text-xs mb-2">وضع توفير البطارية (<bdi dir="ltr">AMOLED</bdi>)</div>
+          <div className="text-neutral-400 text-3xl font-mono font-bold mb-1">
+            {(trackDist / 1000).toFixed(2)} km
+          </div>
+          <div className="text-neutral-600 text-xs mb-8">التتبع وتلوين الشوارع يعملان بالخلفية</div>
+          <button
+            onClick={() => setScreenDimmed(false)}
+            className="px-5 py-3 rounded-2xl border border-neutral-800 text-neutral-400 text-sm"
+          >
+            👆 اضغط هنا أو انقر مرتين لإضاءة الشاشة
+          </button>
         </div>
       )}
 
@@ -1011,12 +1141,20 @@ export function App() {
             <PlanSheet
               customers={customers}
               visits={visits}
+              streets={streets}
               receivables={receivables}
               selectedNbs={planNbs}
+              customOrderIds={planOrderIds}
+              skippedIds={skippedIds}
               dailyTargetVisits={settings.daily_target_visits}
               overdueDays={settings.overdue_days}
               me={me}
-              onToggleNb={(n) => setPlanNbs((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n]))}
+              onToggleNb={(n) => {
+                setPlanOrderIds([]);
+                setPlanNbs((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n]));
+              }}
+              onUpdateOrder={setPlanOrderIds}
+              onSkipCustomer={(id) => setSkippedIds((prev) => [...prev, id])}
               onSavePlan={async (targetIds) => {
                 const saved = await saveEntity('plans', {
                   ...(currentPlan || {}),
@@ -1132,6 +1270,9 @@ export function App() {
                 <button onClick={() => setSheet('products')} className="min-h-[44px] bg-card border border-line rounded-xl font-bold text-sm">📦 المنتجات</button>
                 <button onClick={() => setSheet('settings')} className="min-h-[44px] bg-card border border-line rounded-xl font-bold text-sm">⚙️ الإعدادات والصحة</button>
               </div>
+              <button onClick={() => setSheet('guide')} className="w-full min-h-[44px] bg-card2 border border-line rounded-xl font-bold text-sm">
+                📖 دليل الاستخدام السريع (مثال وادي الذهب)
+              </button>
               {isAdmin && (
                 <button onClick={() => setSheet('admin')} className="w-full min-h-[46px] bg-[#ff8a3d] text-black rounded-xl font-bold">
                   🧭 لوحة الإدارة المركزية (20+ مندوب)
@@ -1159,6 +1300,8 @@ export function App() {
                 setDrawMode(true);
               }}
               onBoundariesUpdated={() => setBoundaryVersion((v) => v + 1)}
+              onDataChanged={refresh}
+              googlePlacesKey={settings.google_places_key}
               onClose={() => setSheet(null)}
               onToast={showToast}
             />
@@ -1245,9 +1388,11 @@ export function App() {
                     setSheet(null);
                     try {
                       showToast(`جارٍ جلب شوارع «${selectedNb}»…`);
+                      const ring = BUILT_IN_BOUNDARIES[selectedNb]?.[0];
+                      const targetBounds = ring?.length ? L.latLngBounds(ring) : mapRef.current.getBounds();
                       const existingOsm = new Set(streets.filter((s) => s.neighborhood === selectedNb).map((s) => s.osm_id || ''));
                       const maxNum = streets.filter((s) => s.neighborhood === selectedNb).reduce((m, s) => Math.max(m, s.street_number || 0), 0);
-                      const newSt = await fetchOverpassStreets(selectedNb, mapRef.current.getBounds(), existingOsm, maxNum);
+                      const newSt = await fetchOverpassStreets(selectedNb, targetBounds, existingOsm, maxNum);
                       for (const st of newSt) await saveEntity('streets', st);
                       await refresh();
                       showToast(`✔ تم جلب ${newSt.length} شارعًا`);
@@ -1258,6 +1403,17 @@ export function App() {
                   className="w-full min-h-[42px] bg-[#2ecc71] text-[#06210f] rounded-xl text-xs font-bold disabled:opacity-40"
                 >
                   🛣️ جلب شبكة شوارع الحي
+                </button>
+                <button
+                  onClick={() => {
+                    setSheet(null);
+                    setStreetBrushMode((v) => !v);
+                  }}
+                  className={`w-full min-h-[42px] rounded-xl text-xs font-bold border ${
+                    streetBrushMode ? 'bg-[#ff8a3d] text-black border-[#ff8a3d]' : 'bg-card border-line'
+                  }`}
+                >
+                  {streetBrushMode ? '🖌️ إيقاف فرشاة تلوين الشوارع' : '🖌️ تلوين / إلغاء تلوين الشوارع يدويًا'}
                 </button>
               </div>
             </div>
@@ -1402,6 +1558,68 @@ export function App() {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {sheet === 'tourSummary' && lastTourStats && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold">🏁 ملخص نهاية الجولة</h3>
+                <button onClick={() => setSheet(null)} className="min-w-[44px] min-h-[44px] bg-card border border-line rounded-xl">✕</button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="bg-card border border-line rounded-xl p-3 text-center">
+                  <div className="text-xs text-[#9aa7b8]">المسافة المقطوعة</div>
+                  <b className="text-xl text-ac"><bdi dir="ltr">{lastTourStats.distKm} كم</bdi></b>
+                </div>
+                <div className="bg-card border border-line rounded-xl p-3 text-center">
+                  <div className="text-xs text-[#9aa7b8]">زيارات اليوم</div>
+                  <b className="text-xl text-[#2ecc71]"><bdi dir="ltr">{todayVisits.length}</bdi></b>
+                </div>
+                <div className="bg-card border border-line rounded-xl p-3 text-center">
+                  <div className="text-xs text-[#9aa7b8]">المبيعات</div>
+                  <b className="text-xl"><bdi dir="ltr">{todayTotalSales}</bdi></b>
+                </div>
+                <div className="bg-card border border-line rounded-xl p-3 text-center">
+                  <div className="text-xs text-[#9aa7b8]">النقد المحصّل</div>
+                  <b className="text-xl text-[#2ecc71]"><bdi dir="ltr">{todayTotalCash}</bdi></b>
+                </div>
+              </div>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(todaySummaryText)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block"
+              >
+                <button className="w-full min-h-[46px] bg-[#2ecc71] text-[#06210f] rounded-xl font-bold">
+                  📤 مشاركة ملخص الجولة عبر واتساب
+                </button>
+              </a>
+            </div>
+          )}
+
+          {sheet === 'guide' && (
+            <div className="space-y-3 text-sm">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold">📖 دليل الاستخدام اليومي (مثال: وادي الذهب)</h3>
+                <button onClick={() => setSheet(null)} className="min-w-[44px] min-h-[44px] bg-card border border-line rounded-xl">✕</button>
+              </div>
+              <div className="bg-card border border-line rounded-xl p-3 space-y-2">
+                <b className="text-ac">1️⃣ تحضير الحي والشوارع (مرة واحدة):</b>
+                <p className="text-[#9aa7b8]">اختر «وادي الذهب» من القائمة العلوية ← اضغط 🗺️ ← «🛣️ جلب شبكة شوارع الحي» لتظهر الشوارع باللون الرمادي.</p>
+              </div>
+              <div className="bg-card border border-line rounded-xl p-3 space-y-2">
+                <b className="text-ac">2️⃣ رسم خطة اليوم الذكية:</b>
+                <p className="text-[#9aa7b8]">اضغط 📅 ← اختر «وادي الذهب» ← فعّل «⚡ أولوية ذكية» ليتم ترتيب المحلات (الديون وVIP أولًا) بأقصر مسار، ثم اضغط «💾 حفظ الخطة».</p>
+              </div>
+              <div className="bg-card border border-line rounded-xl p-3 space-y-2">
+                <b className="text-ac">3️⃣ الانطلاق في الجولة وتوفير البطارية:</b>
+                <p className="text-[#9aa7b8]">اضغط ▶ لبدء تتبع GPS وتلوين الشوارع تلقائيًا. يمكنك الضغط على 🌙 لإطفاء الشاشة (AMOLED) وتوفير البطارية أثناء القيادة. سيظهر شريط «التوزيع السريع» بالأعلى للمحل التالي مع زر 🧭 للملاحة و✔ لتسجيل الزيارة.</p>
+              </div>
+              <div className="bg-card border border-line rounded-xl p-3 space-y-2">
+                <b className="text-ac">4️⃣ نهاية اليوم والمزامنة:</b>
+                <p className="text-[#9aa7b8]">اضغط ⏹ لإيقاف التتبع ورؤية ملخص الجولة، ثم راجع 💰 المستحقات لتسوية الصندوق، واضغط 🔄 لمزامنة كل البيانات مع السحابة.</p>
+              </div>
             </div>
           )}
 

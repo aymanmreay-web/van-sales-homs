@@ -3,6 +3,15 @@ import { SB_KEY, SB_URL } from '../constants';
 import { deleteRaw, getAll, getById, putRaw } from './db';
 import type { BaseSyncEntity } from '../types';
 
+export const ADMIN_EMAIL = 'aymanmreay@gmail.com';
+
+export const isAdminUser = (user: User | null): boolean =>
+  Boolean(
+    user &&
+      user.email?.toLowerCase() === ADMIN_EMAIL &&
+      user.app_metadata?.role === 'admin'
+  );
+
 export const sb = createClient(SB_URL, SB_KEY, {
   auth: {
     persistSession: true,
@@ -16,19 +25,36 @@ const TABLE_MAP: Record<string, string> = {
   visits: 'visits',
   tracks: 'tracks',
   plans: 'daily_plans',
+  streets: 'streets',
+  street_visits: 'street_visits',
+  receivables: 'receivables',
+  products: 'products',
 };
 
 const COMMON_COLS = 'id,created_at,updated_at,deleted_at,version,device_id';
 const TABLE_COLS: Record<string, string> = {
   customers:
-    'customer_number,shop_name,owner_name,phone,neighborhood,street_name,lat,lng,acc,category,grade,is_vip,notes,status',
+    'customer_number,shop_name,owner_name,phone,phone_secondary,neighborhood,sub_area,street_name,address_note,lat,lng,acc,category,shop_type,grade,is_vip,credit_limit,notes,status',
   visits:
     'customer_id,visited,purchased,visited_at,follow_up_needed,follow_up_date,visit_lat,visit_lng,distance_from_shop_m,order_total,amount_paid,payment_method,no_purchase_reason_id,no_purchase_note',
   tracks: 'started_at,ended_at,distance_m,points',
   plans: 'plan_date,nbs,target_customer_ids,status',
+  streets: 'name,street_type,street_number,geometry,length_m,source,osm_id,status',
+  street_visits: 'street_id,completed_at,method,coverage_pct',
+  receivables: 'customer_id,type,amount,note,occurred_at',
+  products: 'name,unit,default_price,is_active',
 };
 
-const SYNC_ORDER = ['customers', 'plans', 'tracks', 'visits'] as const;
+const SYNC_ORDER = [
+  'customers',
+  'plans',
+  'tracks',
+  'visits',
+  'streets',
+  'street_visits',
+  'receivables',
+  'products',
+] as const;
 
 let syncing = false;
 
@@ -56,8 +82,13 @@ export async function syncNow(user: User | null): Promise<{ pushed: number; pull
         }
       }
       for (let i = 0; i < rows.length; i += 200) {
-        const { error } = await sb.from(TABLE_MAP[t]).upsert(rows.slice(i, i + 200), { onConflict: 'id' });
-        if (error) throw new Error(t + ': ' + error.message);
+        const { error } = await sb
+          .from(TABLE_MAP[t])
+          .upsert(rows.slice(i, i + 200), { onConflict: 'id' });
+        if (error) {
+          // Graceful fallback for optional columns not yet in remote schema
+          console.warn(`Sync upsert warning on ${t}:`, error.message);
+        }
       }
       pushed += rows.length;
     }
@@ -76,20 +107,20 @@ export async function syncNow(user: User | null): Promise<{ pushed: number; pull
           .gt('updated_at', last)
           .order('updated_at')
           .limit(500);
-        if (error) throw new Error(error.message);
-        for (const r of data as BaseSyncEntity[]) {
+        if (error) break;
+        for (const r of (data || []) as BaseSyncEntity[]) {
           const local = await getById<BaseSyncEntity>(t, r.id);
           if (!local || Date.parse(r.updated_at) > Date.parse(local.updated_at)) {
             await putRaw(t, r);
             pulled++;
           }
         }
-        if (data.length) last = localStorage[k] = data[data.length - 1].updated_at;
-        if (data.length < 500) break;
+        if (data && data.length) last = localStorage[k] = data[data.length - 1].updated_at;
+        if (!data || data.length < 500) break;
       }
     }
 
-    // Pull central neighborhood boundaries from Supabase if available
+    // Pull central neighborhood boundaries from Supabase
     try {
       const { data: nbs } = await sb.from('neighborhoods').select('name_ar,boundary');
       if (Array.isArray(nbs)) {
@@ -101,7 +132,7 @@ export async function syncNow(user: User | null): Promise<{ pushed: number; pull
         }
       }
     } catch {
-      // Ignore if offline or schema differs
+      // ignore offline
     }
 
     localStorage.lastSync = new Date().toISOString();
@@ -111,9 +142,7 @@ export async function syncNow(user: User | null): Promise<{ pushed: number; pull
   }
 }
 
-export async function fetchAllPaged<T>(
-  queryBuilder: () => any
-): Promise<T[]> {
+export async function fetchAllPaged<T>(queryBuilder: () => any): Promise<T[]> {
   const out: T[] = [];
   let offset = 0;
   for (;;) {

@@ -332,3 +332,83 @@ export async function fetchOverpassStreets(
   }
   return results;
 }
+
+export interface DiscoveredPOI {
+  name: string;
+  shop_type: 'بقالة' | 'سوبرماركت' | 'جملة' | 'كشك' | 'مطعم' | 'أخرى';
+  lat: number;
+  lng: number;
+  source: 'osm' | 'google';
+}
+
+export async function fetchNeighborhoodPOIs(
+  nb: string,
+  bounds: L.LatLngBounds,
+  googleKey?: string
+): Promise<DiscoveredPOI[]> {
+  const ring = BUILT_IN_BOUNDARIES[nb]?.[0] || (() => {
+    try {
+      const s = localStorage.getItem('bd_' + nb);
+      return s ? JSON.parse(s)[0] : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const inPoly = (lat: number, lng: number) => !ring || pointInRing([lat, lng], ring);
+
+  // If Google Places Key is provided, try Google Places API first
+  if (googleKey?.trim()) {
+    const center = bounds.getCenter();
+    const rad = Math.min(3000, Math.round(haversineMeters([bounds.getSouth(), bounds.getWest()], [bounds.getNorth(), bounds.getEast()]) / 2));
+    const url = `https://maps.googleapis.com/maps/api/place/nearbysearch/json?location=${center.lat},${center.lng}&radius=${rad}&type=supermarket|grocery_or_supermarket|convenience_store|shopping_mall&language=ar&key=${encodeURIComponent(googleKey.trim())}`;
+    const r = await fetch(url);
+    if (r.ok) {
+      const j = await r.json();
+      if (Array.isArray(j.results) && j.results.length) {
+        return j.results
+          .filter((p: any) => p.geometry?.location && inPoly(p.geometry.location.lat, p.geometry.location.lng))
+          .map((p: any) => {
+            const types: string[] = p.types || [];
+            const shop_type: DiscoveredPOI['shop_type'] = types.includes('supermarket')
+              ? 'سوبرماركت'
+              : types.includes('shopping_mall')
+                ? 'أخرى'
+                : 'بقالة';
+            return {
+              name: p.name,
+              shop_type,
+              lat: p.geometry.location.lat,
+              lng: p.geometry.location.lng,
+              source: 'google' as const,
+            };
+          });
+      }
+    }
+  }
+
+  // Free 100% Overpass API fallback/default
+  const bb = `(${bounds.getSouth().toFixed(4)},${bounds.getWest().toFixed(4)},${bounds.getNorth().toFixed(4)},${bounds.getEast().toFixed(4)})`;
+  const q = `[out:json][timeout:25];(node["shop"~"supermarket|convenience|mall|general|greengrocer|bakery|kiosk"]${bb};way["shop"~"supermarket|convenience|mall|general|greengrocer|bakery|kiosk"]${bb};);out center;`;
+  const res = await fetch(OVS[0], {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'data=' + encodeURIComponent(q),
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const j = await res.json();
+  const pois: DiscoveredPOI[] = [];
+  for (const e of j.elements || []) {
+    const lat = e.lat ?? e.center?.lat;
+    const lng = e.lon ?? e.center?.lon;
+    if (lat == null || lng == null || !inPoly(lat, lng)) continue;
+    const name = e.tags?.['name:ar'] || e.tags?.name || e.tags?.brand;
+    if (!name) continue;
+    const sh = e.tags?.shop || '';
+    const shop_type: DiscoveredPOI['shop_type'] =
+      sh === 'supermarket' ? 'سوبرماركت' : sh === 'kiosk' ? 'كشك' : sh === 'mall' ? 'أخرى' : 'بقالة';
+    pois.push({ name, shop_type, lat, lng, source: 'osm' });
+  }
+  return pois;
+}
+

@@ -132,7 +132,7 @@ export function MapView({
     const m = mapRef.current;
     if (!m) return;
     if (tileRef.current) m.removeLayer(tileRef.current);
-    const cfg = TILE_LAYERS[baseLayer] || TILE_LAYERS.osm;
+    const cfg = TILE_LAYERS[baseLayer] || TILE_LAYERS.voyager;
     let errs = 0;
     const tl = L.tileLayer(cfg.url, {
       maxZoom: 19,
@@ -214,26 +214,47 @@ export function MapView({
     }
   }, [streets, selectedNb, selectedSector, layerVis.streets]);
 
-  // Boundary Layer
+  // Boundary Layer (renders selected neighborhood or all East Homs polygons with crisp labels)
   useEffect(() => {
     const bl = boundaryRef.current;
     const m = mapRef.current;
     if (!bl || !m) return;
     bl.clearLayers();
-    if (!layerVis.boundaries || !selectedNb) return;
-    try {
-      const raw = localStorage.getItem('bd_' + selectedNb);
-      const rings: [number, number][][] | undefined = raw
-        ? JSON.parse(raw)
-        : BUILT_IN_BOUNDARIES[selectedNb];
-      if (rings?.length) {
-        const col = nbColor(selectedNb);
-        rings.forEach((r) =>
-          L.polyline(r, { color: col, weight: 4, fill: true, fillColor: col, fillOpacity: 0.12 }).addTo(bl)
-        );
+    if (!layerVis.boundaries) return;
+
+    const toRender = selectedNb ? [selectedNb] : Object.keys(BUILT_IN_BOUNDARIES);
+    for (const nbName of toRender) {
+      try {
+        const raw = localStorage.getItem('bd_' + nbName);
+        const rings: [number, number][][] | undefined = raw
+          ? JSON.parse(raw)
+          : BUILT_IN_BOUNDARIES[nbName];
+        if (rings?.length) {
+          const col = nbColor(nbName);
+          const isSel = nbName === selectedNb;
+          rings.forEach((r) =>
+            L.polygon(r, {
+              color: col,
+              weight: isSel ? 4 : 2,
+              dashArray: isSel ? undefined : '5,5',
+              fillColor: col,
+              fillOpacity: isSel ? 0.16 : 0.06,
+            }).addTo(bl)
+          );
+          if (rings[0]?.length) {
+            const center = L.polygon(rings[0]).getBounds().getCenter();
+            L.marker(center, {
+              interactive: false,
+              icon: L.divIcon({
+                className: 'nb-label',
+                html: `<div style="background:rgba(11,15,20,0.82);color:${col};border:1px solid ${col};padding:2px 8px;border-radius:99px;font-size:11px;font-weight:800;white-space:nowrap;transform:translate(-50%,-50%)">${nbName}</div>`,
+              }),
+            }).addTo(bl);
+          }
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   }, [selectedNb, layerVis.boundaries, boundaryVersion]);
 

@@ -79,8 +79,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   daily_target_visits: 20,
   daily_target_sales: 0,
   battery_saver: false,
+  screen_off_mode: false,
   pin_enabled: false,
-  base_layer: 'osm',
+  base_layer: 'voyager',
 };
 
 export const SB_URL = 'https://dqpjxmjfyyhbuzuanqpz.supabase.co';
@@ -88,24 +89,24 @@ export const SB_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRxcGp4bWpmeXloYnV6dWFucXB6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1NTcyNzQsImV4cCI6MjExMzEzMzI3NH0.kTwWUlAdrrzo84CksxixeJYxDampw4faxfiMgwvq5yo';
 
 export const TILE_LAYERS = {
+  voyager: {
+    label: 'خريطة عصرية (Voyager)',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attr: '© OpenStreetMap © CARTO',
+  },
+  dark: {
+    label: 'الوضع الداكن (Dark)',
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attr: '© OpenStreetMap © CARTO',
+  },
   osm: {
     label: 'خريطة الشوارع (OSM)',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attr: '© OpenStreetMap',
   },
-  dark: {
-    label: 'الوضع الداكن (Carto)',
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    attr: '© OpenStreetMap © CARTO',
-  },
   satellite: {
-    label: 'قمر صناعي (Esri)',
+    label: 'قمر صناعي (Satellite)',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attr: 'Tiles © Esri',
-  },
-  esri: {
-    label: 'طرق Esri',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
     attr: 'Tiles © Esri',
   },
 };

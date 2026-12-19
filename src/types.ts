@@ -109,8 +109,10 @@ export interface AppSettings {
   daily_target_visits: number;
   daily_target_sales: number;
   battery_saver: boolean;
+  screen_off_mode: boolean;
   pin_enabled: boolean;
-  base_layer: 'osm' | 'dark' | 'satellite' | 'esri';
+  base_layer: 'voyager' | 'dark' | 'osm' | 'satellite';
+  google_places_key?: string;
 }
 
 export interface RepProfile {

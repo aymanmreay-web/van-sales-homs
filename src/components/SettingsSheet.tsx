@@ -107,14 +107,36 @@ export function SettingsSheet({
         </div>
       </div>
 
-      <label className="inline-flex items-center gap-2 bg-card border border-line rounded-full px-3 py-1.5 cursor-pointer">
+      <div className="flex flex-col gap-2">
+        <label className="inline-flex items-center gap-2 bg-card border border-line rounded-full px-3 py-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={form.battery_saver}
+            onChange={(e) => setForm({ ...form, battery_saver: e.target.checked })}
+          />
+          <span>🔋 وضع توفير البطارية لـ <bdi dir="ltr">GPS</bdi> (تقليل معدل التحديث)</span>
+        </label>
+        <label className="inline-flex items-center gap-2 bg-card border border-line rounded-full px-3 py-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={form.screen_off_mode}
+            onChange={(e) => setForm({ ...form, screen_off_mode: e.target.checked })}
+          />
+          <span>🌙 وضع إطفاء الشاشة أثناء التتبع (<bdi dir="ltr">AMOLED Black</bdi>)</span>
+        </label>
+      </div>
+
+      <div>
+        <label className="block text-xs text-[#9aa7b8] mb-1">مفتاح <bdi dir="ltr">Google Places API</bdi> (اختياري)</label>
         <input
-          type="checkbox"
-          checked={form.battery_saver}
-          onChange={(e) => setForm({ ...form, battery_saver: e.target.checked })}
+          dir="ltr"
+          type="password"
+          placeholder="AIza..."
+          value={form.google_places_key || ''}
+          onChange={(e) => setForm({ ...form, google_places_key: e.target.value })}
+          className="w-full bg-card border border-line rounded-xl p-2.5 text-left font-mono text-xs"
         />
-        <span>🔋 وضع توفير البطارية لـ <bdi dir="ltr">GPS</bdi></span>
-      </label>
+      </div>
 
       <button
         onClick={() => {

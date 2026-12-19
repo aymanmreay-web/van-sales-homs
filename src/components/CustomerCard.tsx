@@ -123,6 +123,21 @@ export function CustomerCard({
         >
           ✔ زيارة
         </button>
+        {c.lat != null && c.lng != null && (
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <button
+              type="button"
+              className="min-h-[44px] min-w-[44px] bg-[#38bdf8]/20 text-[#38bdf8] border border-[#38bdf8]/50 rounded-xl px-3 font-bold"
+              title="توجيه Google Maps"
+            >
+              🧭
+            </button>
+          </a>
+        )}
         <button
           onClick={() => onLocate(c)}
           className="min-h-[44px] min-w-[44px] bg-card2 border border-line rounded-xl px-3"

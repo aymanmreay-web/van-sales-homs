@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { getNeighborhoodSector, NEIGHBORHOODS } from '../constants';
-import { BUILT_IN_BOUNDARIES, getBoundary, parseKmlOrGeoJson } from '../lib/geo';
+import { BUILT_IN_BOUNDARIES, fetchNeighborhoodPOIs, getBoundary, parseKmlOrGeoJson, type DiscoveredPOI } from '../lib/geo';
+import { saveEntity } from '../lib/db';
 import { fetchAllPaged, sb } from '../lib/supabase';
 import type { RepProfile } from '../types';
 
 interface AdminPortalProps {
   onDrawBoundary: (nb: string) => void;
   onBoundariesUpdated: () => void;
+  onDataChanged: () => Promise<void>;
+  googlePlacesKey?: string;
   onClose: () => void;
   onToast: (m: string) => void;
 }
@@ -40,10 +43,12 @@ interface AdminTrack {
 export function AdminPortal({
   onDrawBoundary,
   onBoundariesUpdated,
+  onDataChanged,
+  googlePlacesKey,
   onClose,
   onToast,
 }: AdminPortalProps) {
-  const [tab, setTab] = useState<'overview' | 'reps' | 'boundaries'>('overview');
+  const [tab, setTab] = useState<'overview' | 'reps' | 'boundaries' | 'pois'>('overview');
   const [period, setPeriod] = useState<'day' | 'week' | 'month'>('day');
   const [repFilter, setRepFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -55,6 +60,9 @@ export function AdminPortal({
   const [tracks, setTracks] = useState<AdminTrack[]>([]);
   const [dbBoundaries, setDbBoundaries] = useState<Record<string, boolean>>({});
   const [kmlTargetNb, setKmlTargetNb] = useState<string>(NEIGHBORHOODS[0]);
+  const [poiNb, setPoiNb] = useState<string>('وادي الذهب');
+  const [discoveredPois, setDiscoveredPois] = useState<DiscoveredPOI[]>([]);
+  const [poiLoading, setPoiLoading] = useState(false);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -222,18 +230,19 @@ export function AdminPortal({
         </button>
       </div>
 
-      <div className="flex gap-1.5 no-print">
+      <div className="flex gap-1.5 flex-wrap no-print">
         {(
           [
-            ['overview', '📊 النظرة العامة والخريطة'],
+            ['overview', '📊 الخريطة والأداء'],
             ['reps', `👥 المندوبون (${reps.length})`],
-            ['boundaries', '🗺️ استوديو الحدود'],
+            ['boundaries', '🗺️ الحدود'],
+            ['pois', '🏪 استيراد محلات'],
           ] as const
         ).map(([k, label]) => (
           <button
             key={k}
             onClick={() => setTab(k)}
-            className={`flex-1 min-h-[42px] rounded-xl text-xs sm:text-sm font-bold border ${
+            className={`flex-1 min-w-[90px] min-h-[42px] rounded-xl text-xs font-bold border ${
               tab === k ? 'bg-ac text-black border-ac' : 'bg-card border-line'
             }`}
           >
@@ -302,6 +311,30 @@ export function AdminPortal({
           </div>
 
           <div ref={mapContainerRef} className="h-[300px] rounded-2xl border border-line overflow-hidden" />
+          <div className="bg-card border border-[#ff5252]/40 rounded-2xl p-3 flex items-center justify-between gap-2">
+            <div>
+              <b className="text-sm text-[#ff5252]">🧹 تنظيف البيانات التجريبية</b>
+              <div className="text-xs text-[#9aa7b8]">حذف كل العملاء الوهميين (<bdi dir="ltr">T-001..T-096</bdi>) وزياراتهم من القاعدة.</div>
+            </div>
+            <button
+              onClick={async () => {
+                if (!confirm('هل تريد حذف جميع العملاء الوهميين (T-%) وزياراتهم نهائيًا؟')) return;
+                try {
+                  const now = new Date().toISOString();
+                  await sb.from('visits').update({ deleted_at: now, updated_at: now }).eq('device_id', 'seed');
+                  await sb.from('customers').update({ deleted_at: now, updated_at: now }).like('customer_number', 'T-%');
+                  await loadData();
+                  await onDataChanged();
+                  onToast('✔ تم حذف العملاء الوهميين');
+                } catch (e: any) {
+                  onToast('تعذر الحذف: ' + (e?.message || e));
+                }
+              }}
+              className="px-3 py-2 bg-[#ff5252] text-white rounded-xl text-xs font-bold shrink-0"
+            >
+              حذف الوهميين
+            </button>
+          </div>
         </div>
       )}
 
@@ -424,6 +457,119 @@ export function AdminPortal({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {tab === 'pois' && (
+        <div className="space-y-3">
+          <div className="bg-card border border-line rounded-2xl p-3 space-y-2">
+            <h4 className="font-bold text-sm">🏪 اكتشاف وإضافة البقاليات والسوبرماركت والمولات</h4>
+            <p className="text-xs text-[#9aa7b8]">
+              يجلب المحلات الغذائية المسجلة داخل حدود الحي من الخريطة لتتمكن من إضافتها فورًا لجدول العملاء.
+            </p>
+            <div className="flex gap-2">
+              <select
+                dir="rtl"
+                value={poiNb}
+                onChange={(e) => setPoiNb(e.target.value)}
+                className="flex-1 bg-card2 border border-line rounded-xl p-2 min-h-[42px] text-sm"
+              >
+                {NEIGHBORHOODS.map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+              <button
+                disabled={poiLoading}
+                onClick={async () => {
+                  setPoiLoading(true);
+                  try {
+                    const ring = BUILT_IN_BOUNDARIES[poiNb]?.[0] || (() => {
+                      const s = localStorage.getItem('bd_' + poiNb);
+                      return s ? JSON.parse(s)[0] : null;
+                    })();
+                    if (!ring?.length) {
+                      setPoiLoading(false);
+                      return onToast('حدود هذا الحي غير مرسومة بعد — ارسمها من استوديو الحدود أولًا');
+                    }
+                    const b = L.latLngBounds(ring);
+                    const found = await fetchNeighborhoodPOIs(poiNb, b, googlePlacesKey);
+                    setDiscoveredPois(found);
+                    onToast(`تم العثور على ${found.length} محل في «${poiNb}»`);
+                  } catch (e: any) {
+                    onToast('تعذر الجلب: ' + (e?.message || e));
+                  } finally {
+                    setPoiLoading(false);
+                  }
+                }}
+                className="px-4 min-h-[42px] bg-ac text-black rounded-xl text-xs font-bold"
+              >
+                {poiLoading ? 'جارٍ البحث…' : '🔍 بحث في الحي'}
+              </button>
+            </div>
+          </div>
+
+          {discoveredPois.length > 0 && (
+            <div className="space-y-2">
+              <button
+                onClick={async () => {
+                  let added = 0;
+                  for (const p of discoveredPois) {
+                    const dup = customers.some((c) => c.shop_name === p.name && c.neighborhood === poiNb);
+                    if (dup) continue;
+                    await saveEntity('customers', {
+                      customer_number: `C-${String(customers.length + added + 1).padStart(4, '0')}`,
+                      shop_name: p.name,
+                      neighborhood: poiNb,
+                      shop_type: p.shop_type,
+                      grade: 'B',
+                      lat: p.lat,
+                      lng: p.lng,
+                      category: 'غذائيات',
+                      status: 'active',
+                      notes: `مستورد من ${p.source === 'google' ? 'Google Maps' : 'OSM'}`,
+                    });
+                    added++;
+                  }
+                  await onDataChanged();
+                  onToast(`✔ تم استيراد ${added} محل جديد إلى «${poiNb}»`);
+                }}
+                className="w-full min-h-[44px] bg-[#2ecc71] text-[#06210f] rounded-xl font-bold text-sm"
+              >
+                ✔ استيراد الكل ({discoveredPois.length} محل) إلى «{poiNb}»
+              </button>
+
+              {discoveredPois.map((p, idx) => (
+                <div key={idx} className="bg-card border border-line rounded-xl p-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <b className="text-sm">{p.name}</b>
+                    <div className="text-xs text-[#9aa7b8]">
+                      {p.shop_type} • <bdi dir="ltr">{p.lat.toFixed(5)}, {p.lng.toFixed(5)}</bdi>
+                    </div>
+                  </div>
+                  <button
+                    onClick={async () => {
+                      await saveEntity('customers', {
+                        customer_number: `C-${String(customers.length + 1).padStart(4, '0')}`,
+                        shop_name: p.name,
+                        neighborhood: poiNb,
+                        shop_type: p.shop_type,
+                        grade: 'B',
+                        lat: p.lat,
+                        lng: p.lng,
+                        category: 'غذائيات',
+                        status: 'active',
+                      });
+                      await onDataChanged();
+                      onToast(`✔ أُضيف «${p.name}»`);
+                    }}
+                    className="px-3 py-1.5 bg-card2 border border-line rounded-lg text-xs font-bold"
+                  >
+                    ＋ إضافة
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

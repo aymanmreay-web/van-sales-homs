@@ -15,7 +15,16 @@ export const STORES = [
 
 export type StoreName = (typeof STORES)[number];
 
-export const SYNC_TABLES = new Set<StoreName>(['customers', 'visits', 'tracks', 'plans']);
+export const SYNC_TABLES = new Set<StoreName>([
+  'customers',
+  'visits',
+  'tracks',
+  'plans',
+  'streets',
+  'street_visits',
+  'receivables',
+  'products',
+]);
 
 export const getDeviceId = (): string => {
   if (!localStorage.dev) localStorage.dev = crypto.randomUUID();
